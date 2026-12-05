@@ -10,7 +10,7 @@
    - WiFiManager: https://github.com/tzapu/WiFiManager
    - ArduinoMqttClient (if MQTT is defined)
 */
-#define VERSION "v6.3"
+#define VERSION "v6.4"
 
 #define HEIGHT_ABOVE_SEA_LEVEL 50             // Berlin
 #define TZ_DATA "CET-1CEST,M3.5.0,M10.5.0/3"  // Europe/Berlin time zone from https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv
@@ -422,10 +422,10 @@ void setLED(uint16_t co2) {
   updateBatteryMode();
   if ((BatteryMode && !LEDonBattery)
       || (!BatteryMode && !LEDonUSB)) {
-    if (HWSubRev == 3) digitalWrite(LED_POWER, LOW);  // LED OFF
-    else               digitalWrite(LED_POWER, HIGH); // LED OFF
     leds[0] = CRGB (0, 0, 0);
     FastLED.show();
+    if (HWSubRev == 3) digitalWrite(LED_POWER, LOW);  // LED OFF
+    else               digitalWrite(LED_POWER, HIGH); // LED OFF
     return;
   }
   if (HWSubRev == 3) digitalWrite(LED_POWER, HIGH); // LED ON
@@ -460,7 +460,6 @@ void goto_deep_sleep(int ms) {
   if (useWiFi) {
     WiFi.disconnect();
     WiFi.mode(WIFI_OFF);
-    esp_wifi_stop();
     delay(1);
   }
 
@@ -673,9 +672,11 @@ void handleWiFiChange() {
   if (useWiFi) {
     startWiFi();
   } else {
+#ifdef airgradient
+    server.stop();  // close socket before WIFI_OFF destroys the netif, else server.begin() crashes
+#endif /* airgradient */
     WiFi.disconnect();
     WiFi.mode(WIFI_OFF);
-    esp_wifi_stop();
     goto_light_sleep(1);  // clear ESP_SLEEP_WAKEUP_GPIO
   }
 }
@@ -824,7 +825,7 @@ void setup() {
   pinMode(BATTERY_VOLTAGE, INPUT);
   updateBatteryMode();
 
-  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
+  if (esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_EXT1)) {
     if (TEST_MODE) displayWelcome();  // exit TEST_MODE via IO button
     handleButtonPress();
   }
@@ -850,7 +851,7 @@ void setup() {
 
 
 void loop() {
-  if ((!useWiFi || BatteryMode) && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) handleButtonPress();
+  if ((!useWiFi || BatteryMode) && esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_GPIO)) handleButtonPress();
   updateBatteryMode();  // check again in USB Power mode
   updateCharging();
   measureESP32temperature();
