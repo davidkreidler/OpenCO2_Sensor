@@ -357,14 +357,20 @@ void displayImage(const unsigned char* image_buffer) {
 #endif
 }
 
-void initEpdOnce() {
 #ifdef EINK_1IN54V2
-  BlackImage = (UBYTE *)malloc(5200);
+static UBYTE frameBuffer[5200];
+#endif
+#ifdef EINK_4IN2
+static UBYTE frameBuffer[15400];
+#endif
+
+void initEpdOnce() {
+  BlackImage = frameBuffer;
+#ifdef EINK_1IN54V2
   Paint_NewImage(BlackImage, EPD_1IN54_V2_WIDTH, EPD_1IN54_V2_HEIGHT, 270, WHITE);
   EPD_1IN54_V2_Init();
 #endif
 #ifdef EINK_4IN2
-  BlackImage = (UBYTE *)malloc(15400);
   Paint_NewImage(BlackImage, EPD_4IN2_WIDTH, EPD_4IN2_HEIGHT, 0, WHITE);
   EPD_4IN2_Init_Fast();
 #endif
