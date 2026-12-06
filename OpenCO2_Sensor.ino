@@ -10,7 +10,7 @@
    - WiFiManager: https://github.com/tzapu/WiFiManager
    - ArduinoMqttClient (if MQTT is defined)
 */
-#define VERSION "v6.4"
+#define VERSION "v6.5"
 
 #define HEIGHT_ABOVE_SEA_LEVEL 50             // Berlin
 #define TZ_DATA "CET-1CEST,M3.5.0,M10.5.0/3"  // Europe/Berlin time zone from https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv
@@ -46,6 +46,20 @@ WiFiManager wifiManager;
 #include <WebServer.h>
 const int port = 9925;
 WebServer server(port);
+
+/* OTA update: the browser checks version.txt, downloads FIRMWARE.BIN from GitHub Pages and
+   uploads it to the sensor (the ESP32-S2 has too little RAM for HTTPS itself).
+   Uploads must be signed with the release key (needs -DUPDATE_SIGN in build_opt.h). */
+#include <Update.h>
+#define OTA_VERSION_URL "https://davidkreidler.github.io/OpenCO2_Sensor/version.txt"
+#define OTA_FIRMWARE_URL "https://davidkreidler.github.io/OpenCO2_Sensor/FIRMWARE.BIN"
+static const char otaPublicKey[] =  // ECDSA P-256, the private key is the OTA_SIGNING_KEY secret of the GitHub repo
+  "-----BEGIN PUBLIC KEY-----\n"
+  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEl+3nUg98U5c6yUCOERCdNMRWd5jH\n"
+  "STSw6ukmVuX9mfyewjDflyci085fphwUeqnP9YCTqI9AD1Exi593Assx0Q==\n"
+  "-----END PUBLIC KEY-----\n";
+bool restartForUpdate;  // set after a successful upload, restart from loop() after the response is sent
+UpdateClass signedUpdate;  // own instance: the signature check must not affect the setup portal update (WiFiManager uses the global Update)
 #endif /* airgradient */
 
 // #define MQTT
@@ -194,6 +208,21 @@ void HandleRootClient() {
   message += "<a target='_blank' rel='noopener noreferrer' href='https://github.com/davidkreidler/OpenCO2_Sensor/releases'>Installed Version: ";
   message += VERSION;
   message += "</a>\n";
+  message += " <button onclick='checkUpdate()'>Check for firmware update</button> <span id='update'></span>";
+  message += " <label>or install signed FIRMWARE.BIN from file: <input type='file' accept='.bin' onchange='upload(this.files[0], this.files[0].name)'></label>\n";
+  message += "<script>let e = document.getElementById('update'), latest;\n";
+  message += "function versionNumber(s) { let m = /^v(\\d+)\\.(\\d+)$/.exec(s.trim()); return m ? m[1] * 1000 + +m[2] : 0; }\n";
+  message += "function checkUpdate() { e.innerHTML = 'Checking GitHub for a new release...';\n";
+  message += " fetch('" OTA_VERSION_URL "', { cache: 'no-store' }).then(r => r.text()).then(t => { latest = t.trim();\n";
+  message += "  if (versionNumber(latest) > versionNumber('" VERSION "')) e.innerHTML = \"<button onclick='install()'>Download and install \" + latest + \"</button>\";\n";
+  message += "  else e.innerHTML = versionNumber(latest) ? 'Firmware is up to date' : 'Could not check for updates';\n";
+  message += " }).catch(() => e.innerHTML = 'Could not check for updates'); }\n";
+  message += "function install() { e.innerHTML = 'Downloading ' + latest + '...';\n";
+  message += " fetch('" OTA_FIRMWARE_URL "', { cache: 'no-store' }).then(r => { if (!r.ok) throw 'download failed (HTTP ' + r.status + ')'; return r.blob(); })\n";
+  message += " .then(b => upload(b, latest)).catch(err => e.innerHTML = 'Update failed: ' + err); }\n";
+  message += "function upload(b, name) { e.innerHTML = 'Installing ' + name + ', do not unplug the sensor (about 1 minute)...'; let f = new FormData(); f.append('firmware', b, 'FIRMWARE.BIN');\n";
+  message += " fetch('/update?size=' + b.size, { method: 'POST', body: f }).then(r => r.text()).then(t => { e.innerHTML = t; if (t.startsWith('Done')) setTimeout(() => location.reload(), 30000); })\n";
+  message += " .catch(err => e.innerHTML = 'Update failed: ' + err); }</script>\n";
   message += "<script>\n";
 
   char time[20];
@@ -290,6 +319,32 @@ void HandleNotFound() {
     message += " " + server.argName(i) + ": " + server.arg(i) + "\n";
   }
   server.send(404, "text/html", message);
+}
+
+/* firmware upload from the web UI, written to the other OTA partition */
+void HandleUpdateUpload() {
+  HTTPUpload &upload = server.upload();
+  if (upload.status == UPLOAD_FILE_START) {
+    static UpdaterECDSAVerifier *verifier = new UpdaterECDSAVerifier((const uint8_t *)otaPublicKey, sizeof(otaPublicKey), HASH_SHA256);
+    signedUpdate.installSignature(verifier);         // accept only firmware signed with the release key
+    signedUpdate.begin(server.arg("size").toInt());  // exact size, the signature is in the last 512 bytes
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    signedUpdate.write(upload.buf, upload.currentSize);  // no-op after an error, Update keeps it
+  } else if (upload.status == UPLOAD_FILE_END) {
+    signedUpdate.end(true);
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    signedUpdate.abort();
+  }
+}
+
+void HandleUpdate() {
+  if (signedUpdate.isFinished() && !signedUpdate.hasError()) {
+    server.send(200, "text/plain", "Done, the sensor restarts now.");
+    restartForUpdate = true;
+  } else {
+    server.send(500, "text/plain", String("Update failed: ") + signedUpdate.errorString() +
+                ". Only signed releases can be installed here, unsigned firmware can be copied to the sensor's USB drive.");
+  }
 }
 #endif /* airgradient */
 
@@ -727,6 +782,10 @@ void serviceWiFi() {
     closeSetupAccessPoint();
 #ifdef airgradient
     server.handleClient();
+    if (restartForUpdate) {
+      delay(100);  // let the response reach the browser
+      ESP.restart();
+    }
 #endif /* airgradient */
     return;
   }
@@ -769,6 +828,7 @@ void startWiFi() {
   server.on("/", HandleRootClient);
   server.on("/metrics", HandleRoot);
   server.on("/favicon.ico", handleFavicon);
+  server.on("/update", HTTP_POST, HandleUpdate, HandleUpdateUpload);
   server.onNotFound(HandleNotFound);
   server.begin();
   Serial.println("HTTP server started at ip " + WiFi.localIP().toString() + ":" + String(port));

@@ -111,13 +111,26 @@ Use [internet-pi](https://github.com/geerlingguy/internet-pi) to store the CO2 /
 
 # Update via USB
 
+Works with any firmware, including your own unsigned builds.
 1. Download `FIRMWARE.BIN` from the latest [release](https://github.com/davidkreidler/OpenCO2_Sensor/releases)
 2. Plug a data USB-C Cable
 3. Restart the OpenCO2 Sensor using the switch on the side
 4. Copy `FIRMWARE.BIN` to the USB device
 
-# OTA Update
+# Update via the web interface
 
+From v6.5 on, a sensor connected to your Wi-Fi can update itself from its web page (http://openco2:9925):
+1. Make sure that power is connected.
+2. Next to `Installed Version` click `Check for firmware update`.
+3. If a newer release is available, click `Download and install vX.Y`. Your browser downloads the firmware from GitHub and sends it to the sensor, which restarts after about one minute.
+
+Alternatively choose a downloaded `FIRMWARE.BIN` with `or install signed FIRMWARE.BIN from file`.
+
+Only firmware signed with the release key is accepted here. `FIRMWARE.BIN` of releases is signed automatically by GitHub Actions; builds from forks, branches or pull requests are unsigned and have to be installed via USB or the setup portal.
+
+# OTA Update via the setup portal
+
+Also accepts unsigned firmware.
 1. Download `FIRMWARE.BIN` from the latest [release](https://github.com/davidkreidler/OpenCO2_Sensor/releases).
 2. Enable Wi-Fi via the Menu button, in an area where no previously known network is active.
 3. Make sure that power is connected.
@@ -125,6 +138,14 @@ Use [internet-pi](https://github.com/geerlingguy/internet-pi) to store the CO2 /
 5. Under `Update` select the `FIRMWARE.BIN` file and click `Update`.
 6. The Sensor will restart.
 ![alt text](https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/OTA.jpg)
+
+# Releasing a new version
+
+1. Set `#define VERSION "vX.Y"` in `OpenCO2_Sensor.ino` and merge it into `main`.
+2. Create and publish a release with the tag `vX.Y` on that commit.
+3. GitHub Actions checks that the tag matches `VERSION`, signs `FIRMWARE.BIN` with the `OTA_SIGNING_KEY` secret, attaches it to the release and publishes it together with `version.txt` on GitHub Pages, where the web interface looks for updates.
+
+Only releases and `v*` tags created by the repository owner from a commit on `main` are signed. The signing key is an ECDSA P-256 key (`bin_signing.py --generate-key ecdsa-p256`, part of arduino-esp32), its public key is built into the firmware, the private key must never be committed. Builds need `-DUPDATE_SIGN` in `build_opt.h`.
 
 
 # Installation inside the Arduino IDE
@@ -138,7 +159,7 @@ Use [internet-pi](https://github.com/geerlingguy/internet-pi) to store the CO2 /
 
 # Dependencies
 
-* [FastLED](https://github.com/FastLED/FastLED) Use version: `3.10.3`
+* [FastLED](https://github.com/FastLED/FastLED)
 * [Sensirion Core](https://github.com/Sensirion/arduino-core)
 * [Sensirion I2C SCD4x Arduino Library](https://github.com/Sensirion/arduino-i2c-scd4x)
 * [WiFiManager](https://github.com/tzapu/WiFiManager)
