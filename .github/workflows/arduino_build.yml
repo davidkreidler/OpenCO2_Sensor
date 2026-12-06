@@ -1,14 +1,21 @@
 name: Build OpenCO2_Sensor
 
-on: push
+on:
+  push:
+  release:
+    types: [released]  # published, not draft or pre-release: also deploys the OTA update to GitHub Pages
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # replace the release asset with the signed FIRMWARE.BIN
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history to check that a release commit is on main
 
       - name: Compile sketch
         uses: arduino/compile-sketches@v1
@@ -57,8 +64,101 @@ jobs:
           cp "$BIN" build/esp32.esp32.esp32s2/OpenCO2_Sensor.ino.bin
           cp build/esp32.esp32.esp32s2/OpenCO2_Sensor.ino.bin FIRMWARE.BIN
 
+      - name: Check VERSION matches the release tag
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          VERSION="$(sed -n 's/^#define VERSION "\(.*\)"/\1/p' OpenCO2_Sensor.ino)"
+          if [[ "$VERSION" != "${{ github.event.release.tag_name }}" ]]; then
+            echo "ERROR: VERSION $VERSION in OpenCO2_Sensor.ino does not match tag ${{ github.event.release.tag_name }}"
+            exit 1
+          fi
+
+      # Only releases and version tags created by the repository owner from a commit on main are signed.
+      # Every other build (branches, pull requests, forks) stays unsigned: it can still be installed
+      # via the sensor's USB drive or the setup portal, but not via the web UI update.
+      - name: Decide whether to sign FIRMWARE.BIN
+        id: sign
+        shell: bash
+        env:
+          HAVE_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY != '' }}
+          IS_RELEASE_OR_TAG: ${{ github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') }}
+          IS_OWNER: ${{ github.actor == github.repository_owner }}
+        run: |
+          git fetch --quiet origin main
+          if [[ "$IS_RELEASE_OR_TAG" != "true" ]]; then
+            echo "Not a release or version tag, FIRMWARE.BIN stays unsigned"
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$IS_OWNER" != "true" ]]; then
+            echo "Created by ${{ github.actor }}, not the repository owner, FIRMWARE.BIN stays unsigned"
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          elif ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Commit $GITHUB_SHA is not on main, FIRMWARE.BIN stays unsigned"
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$HAVE_SIGNING_KEY" != "true" ]]; then
+            echo "OTA_SIGNING_KEY secret is missing, FIRMWARE.BIN stays unsigned"
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sign FIRMWARE.BIN for OTA updates
+        if: steps.sign.outputs.sign == 'true'
+        shell: bash
+        env:
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          SIGN="$(find /home/runner -type f -name bin_signing.py -path '*esp32*' 2>/dev/null | head -n 1)"
+          pip install --quiet cryptography
+          umask 077
+          printf '%s\n' "$OTA_SIGNING_KEY" > "$RUNNER_TEMP/ota_signing_key.pem"
+          python3 "$SIGN" --bin FIRMWARE.BIN --key "$RUNNER_TEMP/ota_signing_key.pem" --out FIRMWARE_signed.bin
+          rm "$RUNNER_TEMP/ota_signing_key.pem"
+          mv FIRMWARE_signed.bin FIRMWARE.BIN
+
+      - name: Require a signed FIRMWARE.BIN for releases
+        if: github.event_name == 'release' && steps.sign.outputs.sign != 'true'
+        run: |
+          echo "ERROR: release FIRMWARE.BIN was not signed (see the step above), sensors only accept signed updates"
+          exit 1
+
       - name: Upload FIRMWARE.BIN artifact
         uses: actions/upload-artifact@v4
         with:
           name: FIRMWARE.BIN
           path: FIRMWARE.BIN
+
+      - name: Attach signed FIRMWARE.BIN to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" FIRMWARE.BIN --clobber
+
+      - name: Prepare OTA update site
+        if: github.event_name == 'release'
+        run: |
+          mkdir -p ota-site
+          cp FIRMWARE.BIN ota-site/
+          echo "${{ github.event.release.tag_name }}" > ota-site/version.txt
+
+      - name: Upload OTA update site
+        if: github.event_name == 'release'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ota-site
+
+  deploy-ota:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy FIRMWARE.BIN and version.txt to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
