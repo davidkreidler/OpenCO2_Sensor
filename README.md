@@ -117,6 +117,8 @@ Works with any firmware, including your own unsigned builds.
 3. Restart the OpenCO2 Sensor using the switch on the side
 4. Copy `FIRMWARE.BIN` to the USB device
 
+Use `FIRMWARE.BIN`, not `FIRMWARE_SIGNED.BIN`: the sensor ignores files with an appended signature on its USB drive.
+
 # Update via the web interface
 
 From v6.5 on, a sensor connected to your Wi-Fi can update itself from its web page (http://openco2:9925):
@@ -124,9 +126,9 @@ From v6.5 on, a sensor connected to your Wi-Fi can update itself from its web pa
 2. Next to `Installed Version` click `Check for firmware update`.
 3. If a newer release is available, click `Download and install vX.Y`. Your browser downloads the firmware from GitHub and sends it to the sensor, which restarts after about one minute.
 
-Alternatively choose a downloaded `FIRMWARE.BIN` with `or install signed FIRMWARE.BIN from file`.
+Alternatively choose a downloaded `FIRMWARE_SIGNED.BIN` from a release with `or install signed firmware from file`.
 
-Only firmware signed with the release key is accepted here. `FIRMWARE.BIN` of releases is signed automatically by GitHub Actions; builds from forks, branches or pull requests are unsigned and have to be installed via USB or the setup portal.
+Only firmware signed with the release key is accepted here. GitHub Actions signs releases automatically and attaches the result as `FIRMWARE_SIGNED.BIN`; builds from forks, branches or pull requests are unsigned and have to be installed via USB or the setup portal.
 
 # OTA Update via the setup portal
 
@@ -143,7 +145,7 @@ Also accepts unsigned firmware.
 
 1. Set `#define VERSION "vX.Y"` in `OpenCO2_Sensor.ino` and merge it into `main`.
 2. Create and publish a release with the tag `vX.Y` on that commit.
-3. GitHub Actions checks that the tag matches `VERSION`, signs `FIRMWARE.BIN` with the `OTA_SIGNING_KEY` secret, attaches it to the release and publishes it together with `version.txt` on GitHub Pages, where the web interface looks for updates.
+3. GitHub Actions checks that the tag matches `VERSION`, attaches the unsigned `FIRMWARE.BIN` (for USB and the setup portal) and `FIRMWARE_SIGNED.BIN` (signed with the `OTA_SIGNING_KEY` secret) to the release, and publishes the signed file as `FIRMWARE.BIN` together with `version.txt` on GitHub Pages, where the web interface looks for updates.
 
 Only releases and `v*` tags created by the repository owner from a commit on `main` are signed. The signing key is an ECDSA P-256 key (`bin_signing.py --generate-key ecdsa-p256`, part of arduino-esp32), its public key is built into the firmware, the private key must never be committed. Builds need `-DUPDATE_SIGN` in `build_opt.h`.
 

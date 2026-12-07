@@ -209,7 +209,7 @@ void HandleRootClient() {
   message += VERSION;
   message += "</a>\n";
   message += " <button onclick='checkUpdate()'>Check for firmware update</button> <span id='update'></span>";
-  message += " <label>or install signed FIRMWARE.BIN from file: <input type='file' accept='.bin' onchange='upload(this.files[0], this.files[0].name)'></label>\n";
+  message += " <label>or install signed firmware from file (FIRMWARE_SIGNED.BIN): <input type='file' accept='.bin' onchange='upload(this.files[0], this.files[0].name)'></label>\n";
   message += "<script>let e = document.getElementById('update'), latest;\n";
   message += "function versionNumber(s) { let m = /^v(\\d+)\\.(\\d+)$/.exec(s.trim()); return m ? m[1] * 1000 + +m[2] : 0; }\n";
   message += "function checkUpdate() { e.innerHTML = 'Checking GitHub for a new release...';\n";

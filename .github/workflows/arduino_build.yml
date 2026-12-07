@@ -9,7 +9,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write  # replace the release asset with the signed FIRMWARE.BIN
+      contents: write  # attach FIRMWARE.BIN and FIRMWARE_SIGNED.BIN to the release
 
     steps:
       - name: Check out repository
@@ -74,10 +74,13 @@ jobs:
             exit 1
           fi
 
+      # FIRMWARE.BIN always stays unsigned: the USB drive update (FirmwareMSC) only accepts a file
+      # whose size matches the firmware image, so a file with the 512-byte signature appended is
+      # ignored there. The signed copy FIRMWARE_SIGNED.BIN is only for the web UI update.
       # Only releases and version tags created by the repository owner from a commit on main are signed.
-      # Every other build (branches, pull requests, forks) stays unsigned: it can still be installed
-      # via the sensor's USB drive or the setup portal, but not via the web UI update.
-      - name: Decide whether to sign FIRMWARE.BIN
+      # Every other build (branches, pull requests, forks) has no FIRMWARE_SIGNED.BIN: it can still be
+      # installed via the sensor's USB drive or the setup portal, but not via the web UI update.
+      - name: Decide whether to sign the firmware
         id: sign
         shell: bash
         env:
@@ -87,22 +90,22 @@ jobs:
         run: |
           git fetch --quiet origin main
           if [[ "$IS_RELEASE_OR_TAG" != "true" ]]; then
-            echo "Not a release or version tag, FIRMWARE.BIN stays unsigned"
+            echo "Not a release or version tag, no signed firmware"
             echo "sign=false" >> "$GITHUB_OUTPUT"
           elif [[ "$IS_OWNER" != "true" ]]; then
-            echo "Created by ${{ github.actor }}, not the repository owner, FIRMWARE.BIN stays unsigned"
+            echo "Created by ${{ github.actor }}, not the repository owner, no signed firmware"
             echo "sign=false" >> "$GITHUB_OUTPUT"
           elif ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "Commit $GITHUB_SHA is not on main, FIRMWARE.BIN stays unsigned"
+            echo "Commit $GITHUB_SHA is not on main, no signed firmware"
             echo "sign=false" >> "$GITHUB_OUTPUT"
           elif [[ "$HAVE_SIGNING_KEY" != "true" ]]; then
-            echo "OTA_SIGNING_KEY secret is missing, FIRMWARE.BIN stays unsigned"
+            echo "OTA_SIGNING_KEY secret is missing, no signed firmware"
             echo "sign=false" >> "$GITHUB_OUTPUT"
           else
             echo "sign=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Sign FIRMWARE.BIN for OTA updates
+      - name: Create FIRMWARE_SIGNED.BIN for web UI updates
         if: steps.sign.outputs.sign == 'true'
         shell: bash
         env:
@@ -113,33 +116,36 @@ jobs:
           pip install --quiet cryptography
           umask 077
           printf '%s\n' "$OTA_SIGNING_KEY" > "$RUNNER_TEMP/ota_signing_key.pem"
-          python3 "$SIGN" --bin FIRMWARE.BIN --key "$RUNNER_TEMP/ota_signing_key.pem" --out FIRMWARE_signed.bin
+          python3 "$SIGN" --bin FIRMWARE.BIN --key "$RUNNER_TEMP/ota_signing_key.pem" --out FIRMWARE_SIGNED.BIN
           rm "$RUNNER_TEMP/ota_signing_key.pem"
-          mv FIRMWARE_signed.bin FIRMWARE.BIN
 
-      - name: Require a signed FIRMWARE.BIN for releases
+      - name: Require signed firmware for releases
         if: github.event_name == 'release' && steps.sign.outputs.sign != 'true'
         run: |
-          echo "ERROR: release FIRMWARE.BIN was not signed (see the step above), sensors only accept signed updates"
+          echo "ERROR: release firmware was not signed (see the step above), the web UI update only accepts signed firmware"
           exit 1
 
       - name: Upload FIRMWARE.BIN artifact
         uses: actions/upload-artifact@v4
         with:
           name: FIRMWARE.BIN
-          path: FIRMWARE.BIN
+          path: |
+            FIRMWARE.BIN
+            FIRMWARE_SIGNED.BIN
+          if-no-files-found: error  # FIRMWARE.BIN must exist, FIRMWARE_SIGNED.BIN only on signed builds
 
-      - name: Attach signed FIRMWARE.BIN to the release
+      - name: Attach FIRMWARE.BIN (USB) and FIRMWARE_SIGNED.BIN (web UI) to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" FIRMWARE.BIN --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" FIRMWARE.BIN FIRMWARE_SIGNED.BIN --clobber
 
+      # The web UI of v6.5 and later downloads FIRMWARE.BIN from GitHub Pages, so Pages serves the signed file under that name.
       - name: Prepare OTA update site
         if: github.event_name == 'release'
         run: |
           mkdir -p ota-site
-          cp FIRMWARE.BIN ota-site/
+          cp FIRMWARE_SIGNED.BIN ota-site/FIRMWARE.BIN
           echo "${{ github.event.release.tag_name }}" > ota-site/version.txt
 
       - name: Upload OTA update site
