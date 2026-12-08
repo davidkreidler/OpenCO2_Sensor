@@ -214,10 +214,21 @@ void toggleLanguage() {
   preferences.end();
 }
 
+void toggleFont() {
+  font += 1;
+  font %= 2;
+  changeFont(font);
+  preferences.begin("co2-sensor", false);
+  preferences.putInt("font", font);
+  preferences.end();
+}
+
+bool webEnglish = false;  // language of the web page being built, set per request by setWebLanguage()
+
 const char* webText(int id) {
-  // Text for the web settings page in the language selected on the device
+  // Text for the web pages in the language of the current request
   if (id < 0 || id >= NUM_WEB_TEXTS) return "";
-  return english ? EnglishWebTexts[id] : GermanWebTexts[id];
+  return webEnglish ? EnglishWebTexts[id] : GermanWebTexts[id];
 }
 
 void OptionsMenu() {  
@@ -251,12 +262,7 @@ void OptionsMenu() {
             toggleLanguage();
             break;
           case FONT:
-            font += 1;
-            font %= 2;
-            changeFont(font);
-            preferences.begin("co2-sensor", false);
-            preferences.putInt("font", font);
-            preferences.end();
+            toggleFont();
             break;
           case EXIT_DISPLAY:
             return;
