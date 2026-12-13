@@ -894,6 +894,7 @@ void setup() {
     delay(1);
     setLED(co2);
 
+    scd4x.wakeUp();
     scd4x.setTemperatureOffset(getTempOffset());
     scd4x.startPeriodicMeasurement();
     /* Wait for co2 measurement */
