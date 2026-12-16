@@ -79,7 +79,13 @@ Choose between:
 * `History` display up to 24h of CO2, temperature and humidity as a graph. Values can also be exported via QR codes containing 1h of CO2 measurements each.
 * `Wi-Fi` enable or disable wireless connections. Setup via connecting to the Network "OpenCO2 Sensor".
 * `Info` shows MAC Address, serial numbers, uptime, version and battery details.
-* `Fun` little easter eggs
+* `Fun` rainbow LED and four games, each with its own high score. After a game over, a short press plays again and a long press goes back to the menu.
+  * `Snake` short press turns clockwise. Eat apples, the snake gets faster with every one.
+  * `Dino` jump over the cacti, hold the button to jump higher. Speed and jumps follow the offline dino game in Chrome.
+  * `Bird` short press flaps. Fly through the gaps between the pipes.
+  * `TicTacToe` short press moves the cursor, long press places your X. The sensor gets stronger with every win.
+
+<p><img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/fun_menu.png" width="160" alt="Fun menu"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/snake.gif" width="160" alt="Snake"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/dino.gif" width="160" alt="Dino"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/bird.gif" width="160" alt="Bird"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/tictactoe.gif" width="160" alt="TicTacToe"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/game_over.png" width="160" alt="Game over"></p>
 
 # Wi-Fi
 
