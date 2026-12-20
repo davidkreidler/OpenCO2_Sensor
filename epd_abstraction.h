@@ -33,7 +33,9 @@ enum DisplayMenuOptions {
 enum FUNMenuOptions {
   RAINBOW,
   SNAKE,
-  //TICTACTOE,
+  DINO,
+  BIRD,
+  TICTACTOE,
   EXIT_FUN,
   NUM_FUN_OPTIONS
 };
@@ -66,7 +68,9 @@ const char* EnglishOptionsMenuItems[NUM_DISPLAY_OPTIONS] = {
 const char* EnglishFUNmenuItems[NUM_FUN_OPTIONS] = {
   "Rainbow",
   "Snake",
-  //"TicTacToe",
+  "Dino",
+  "Bird",
+  "TicTacToe",
   "Exit"
 };
 
@@ -97,8 +101,10 @@ const char* GermanOptionsMenuItems[NUM_DISPLAY_OPTIONS] = {
 };
 const char* GermanFUNmenuItems[NUM_FUN_OPTIONS] = {
   "Regenbogen",
-  "Snake",
-  //"TicTacToe",
+  "Schlange",
+  "Dino",
+  "Vogel",
+  "TicTacToe",
   "Beenden"
 };
 

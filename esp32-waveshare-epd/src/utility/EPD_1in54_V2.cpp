@@ -29,6 +29,7 @@
 ******************************************************************************/
 #include "EPD_1in54_V2.h"
 #include "Debug.h"
+#include <SPI.h>
 
 // waveform full refresh
 unsigned char WF_Full_1IN54[159] =
@@ -424,6 +425,52 @@ void EPD_1IN54_V2_DisplayPart(UBYTE *Image)
         }
     }
     EPD_1IN54_V2_TurnOnDisplayPart();
+}
+
+/******************************************************************************
+function :  Change the drive length of the partial waveform (stock: 15 frames).
+            Fewer frames refresh faster but leave more ghosting.
+parameter:
+******************************************************************************/
+void EPD_1IN54_V2_SetPartialFrames(UBYTE frames)
+{
+    UBYTE lut[159];
+    memcpy(lut, WF_PARTIAL_1IN54_0, sizeof(lut));
+    lut[60] = frames;
+    EPD_1IN54_V2_SetLut(lut);
+}
+
+/******************************************************************************
+function :  Partial refresh without switching the analog power off afterwards.
+            The image is sent in one SPI transfer. Call EPD_1IN54_V2_PowerOff()
+            when done, or pass keepPowerOn = false for single updates.
+parameter:
+******************************************************************************/
+void EPD_1IN54_V2_DisplayPartFast(UBYTE *Image, bool keepPowerOn)
+{
+    EPD_1IN54_V2_SendCommand(0x24);
+    DEV_Digital_Write(EPD_DC_PIN, 1);
+    DEV_Digital_Write(EPD_CS_PIN, 0);
+    // setFrequency() would deadlock: DEV_Module_Init() keeps a transaction open
+    SPI.endTransaction();
+    SPI.beginTransaction(SPISettings(10000000, MSBFIRST, SPI_MODE0)); // SSD1681 allows up to 20 MHz for writes
+    SPI.writeBytes(Image, EPD_1IN54_V2_WIDTH / 8 * EPD_1IN54_V2_HEIGHT);
+    SPI.endTransaction();
+    SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+    DEV_Digital_Write(EPD_CS_PIN, 1);
+
+    EPD_1IN54_V2_SendCommand(0x22);
+    EPD_1IN54_V2_SendData(keepPowerOn ? 0x0C : 0xCF); // display mode 2, 0xCF also switches the power on and off
+    EPD_1IN54_V2_SendCommand(0x20);
+    while (DEV_Digital_Read(EPD_BUSY_PIN) == 1) delay(1);
+}
+
+void EPD_1IN54_V2_PowerOff(void)
+{
+    EPD_1IN54_V2_SendCommand(0x22);
+    EPD_1IN54_V2_SendData(0x03); // analog power and clock off
+    EPD_1IN54_V2_SendCommand(0x20);
+    while (DEV_Digital_Read(EPD_BUSY_PIN) == 1) delay(1);
 }
 
 /******************************************************************************

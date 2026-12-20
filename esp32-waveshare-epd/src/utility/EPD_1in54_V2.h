@@ -46,4 +46,9 @@ void EPD_1IN54_V2_writePrevImage(UBYTE *Image);
 void EPD_1IN54_V2_DisplayPart(UBYTE *Image);
 void EPD_1IN54_V2_Sleep(void);
 
+// Fast partial refresh for games: shorter waveform, analog power stays on
+void EPD_1IN54_V2_SetPartialFrames(UBYTE frames);
+void EPD_1IN54_V2_DisplayPartFast(UBYTE *Image, bool keepPowerOn = true);
+void EPD_1IN54_V2_PowerOff(void);
+
 #endif
