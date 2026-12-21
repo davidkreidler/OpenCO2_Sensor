@@ -10,7 +10,7 @@
    - WiFiManager: https://github.com/tzapu/WiFiManager
    - ArduinoMqttClient (if MQTT is defined)
 */
-#define VERSION "v7.0"
+#define VERSION "v7.1"
 
 #define HEIGHT_ABOVE_SEA_LEVEL 50             // Berlin
 #define TZ_DATA "CET-1CEST,M3.5.0,M10.5.0/3"  // Europe/Berlin time zone from https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv
@@ -97,7 +97,6 @@ FirmwareMSC MSC_Update;
 RTC_DATA_ATTR bool USB_ACTIVE = false, initDone = false, BatteryMode = false, comingFromDeepSleep = false;
 RTC_DATA_ATTR bool LEDonBattery, LEDonUSB, useSmoothLEDcolor, invertDisplay, useFahrenheit, useWiFi, english, limitMaxBattery;
 RTC_DATA_ATTR uint8_t ledbrightness, HWSubRev, font, skipMeasurement = 10;
-RTC_DATA_ATTR float maxBatteryVoltage;
 
 /* TEST_MODE */
 RTC_DATA_ATTR bool TEST_MODE;
@@ -387,9 +386,6 @@ void initOnce() {
     EEPROM.write(1, 3);  // write HWSubRev 3
     HWSubRev = 3;
     EEPROM.commit();
-    preferences.begin("co2-sensor", false);
-    preferences.putFloat("MBV", 3.95);  // default maxBatteryVoltage
-    preferences.end();
 
     Wire.end();
     if (HWSubRev < 3) {
@@ -415,7 +411,6 @@ void initOnce() {
   }
 
   preferences.begin("co2-sensor", true);
-  maxBatteryVoltage = preferences.getFloat("MBV", 3.95);
   useWiFi = preferences.getBool("WiFi", false);
   LEDonBattery = preferences.getBool("LEDonBattery", false);
   LEDonUSB = preferences.getBool("LEDonUSB", true);
@@ -424,7 +419,7 @@ void initOnce() {
   font = preferences.getInt("font", 0);
   if (font == 2) font = 1; // remove gotham font
   changeFont(font);
-  useSmoothLEDcolor = preferences.getBool("useSmoothLEDcolor", true);
+  useSmoothLEDcolor = preferences.getBool("smoothLEDcolor", true);
   invertDisplay = preferences.getBool("invertDisplay", false);
   useFahrenheit = preferences.getBool("useFahrenheit", false);
   english = preferences.getBool("english", false);
@@ -589,31 +584,59 @@ void updateBatteryMode() {
 }
 
 float readBatteryVoltage() {
-  // IO5 for voltage divider measurement
-  float voltage;
-  if (HWSubRev > 1) voltage = (analogRead(BATTERY_VOLTAGE) * 3.33) / 5358.0;
-  else voltage = (analogRead(BATTERY_VOLTAGE) * 3.33) / 5084.0 + 0.02;
+  // IO5: battery via a 1M/1M voltage divider with 100nF to ground
+  if (HWSubRev == 1) return (analogRead(BATTERY_VOLTAGE) * 3.33) / 5084.0 + 0.02;
 
-  if ((voltage > maxBatteryVoltage) && (voltage < 4.2) && (digitalRead(USB_PRESENT) == LOW)) {
-    maxBatteryVoltage = voltage;
-    preferences.begin("co2-sensor", false);
-    preferences.putFloat("MBV", voltage);  // save maxBatteryVoltage
-    preferences.end();
-  }
-  return voltage;
+  // calibrated reading (factory ADC calibration in eFuse), average of 16
+  uint32_t millivolts = 0;
+  for (int i = 0; i < 16; i++) millivolts += analogReadMilliVolts(BATTERY_VOLTAGE);
+  return millivolts / 16.0f * 2.0f / 1000.0f;
 }
 
-int counter = 0;
+/* Charge limit (hwsubrev 3, on by default, "100%" in the Display menu turns it off):
+   on USB power the battery is kept at ~80%.
+   The voltage under charge current reads higher than at rest, so charging
+   is paused for a moment before the voltage is checked: right after boot,
+   plug-in or turning the limit on, then every minute (400 mA into 800 mAh,
+   so at most ~1% above the limit). */
+#define CHARGE_STOP_VOLTAGE    4.00   // V at rest, ~80%
+#define CHARGE_RESTART_VOLTAGE 3.97   // V at rest, ~76%: the voltage still settles a bit after the stop
+#define CHARGE_CHECK_INTERVAL  60000  // ms
+#define CHARGE_PAUSE           2000   // ms without charge current before reading
+
+enum : uint8_t { CHARGING, MEASURING, STOPPED };
+uint8_t chargeState = CHARGING;
+unsigned long chargeStateSince = 0UL - CHARGE_CHECK_INTERVAL;  // check right after boot
+
+void setChargeState(uint8_t state) {  // uint8_t: Arduino puts the prototype above the enum
+  chargeState = state;
+  chargeStateSince = millis();
+  digitalWrite(DISABLE_CHARGING, state == CHARGING ? LOW : HIGH);
+}
+
 void updateCharging() {
-  if (!BatteryMode && limitMaxBattery) {
-    float voltage = readBatteryVoltage();
-    if      (voltage > 4.0 && counter < 13) counter++; // prevent hysteresis
-    else if (voltage > 3.9 && counter > 12) {
-      digitalWrite(DISABLE_CHARGING, HIGH);
-    } else {
-      digitalWrite(DISABLE_CHARGING, LOW);
-      counter = 0;
-    }
+  if (HWSubRev < 3) return;
+  if (BatteryMode || !limitMaxBattery) {
+    if (chargeState != CHARGING) setChargeState(CHARGING);
+    chargeStateSince = millis() - CHARGE_CHECK_INTERVAL;  // check right away once the limit applies again
+    return;
+  }
+
+  unsigned long elapsed = millis() - chargeStateSince;
+  switch (chargeState) {
+    case CHARGING:
+      if (elapsed >= CHARGE_CHECK_INTERVAL) setChargeState(MEASURING);  // pause charging
+      break;
+    case MEASURING:
+      if (elapsed >= CHARGE_PAUSE)
+        setChargeState(readBatteryVoltage() >= CHARGE_STOP_VOLTAGE ? STOPPED : CHARGING);
+      break;
+    case STOPPED:
+      if (elapsed >= CHARGE_CHECK_INTERVAL) {
+        if (readBatteryVoltage() < CHARGE_RESTART_VOLTAGE) setChargeState(CHARGING);
+        else chargeStateSince = millis();
+      }
+      break;
   }
 }
 void toggleMaxBattery() {
@@ -624,15 +647,26 @@ void toggleMaxBattery() {
     updateCharging();
 }
 
-uint8_t calcBatteryPercentage(float voltage) {
-  voltage += (4.2 - maxBatteryVoltage);  // in field calibration
+// LiCoO2 LiPo open-circuit voltage (the sensor sleeps most of the time, so the cell is at rest),
+// 5% steps, linear in between. 0% at the 3.2 V low battery cutoff.
+static const struct { uint16_t millivolts; uint8_t percent; } lipoCurve[] = {
+  {3200,  0}, {3300,  1}, {3400,  3}, {3500,  5}, {3580,  8}, {3610, 10}, {3660, 15},
+  {3705, 20}, {3735, 25}, {3755, 30}, {3775, 35}, {3790, 40}, {3805, 45}, {3825, 50},
+  {3850, 55}, {3875, 60}, {3900, 65}, {3930, 70}, {3965, 75}, {4000, 80}, {4040, 85},
+  {4080, 90}, {4130, 95}, {4180, 100}
+};
 
-  if (voltage <= 3.62)
-    return 75 * pow((voltage - 3.2), 2.);
-  else if (voltage <= 4.19)
-    return 2836.9625 * pow(voltage, 4) - 43987.4889 * pow(voltage, 3) + 255233.8134 * pow(voltage, 2) - 656689.7123 * voltage + 632041.7303;
-  else
-    return 100;
+uint8_t calcBatteryPercentage(float voltage) {
+  int millivolts = voltage * 1000.0f;
+  if (millivolts <= lipoCurve[0].millivolts) return 0;
+  for (int i = 1; i < sizeof(lipoCurve) / sizeof(lipoCurve[0]); i++) {
+    if (millivolts < lipoCurve[i].millivolts) {
+      int dv = lipoCurve[i].millivolts - lipoCurve[i-1].millivolts;
+      int dp = lipoCurve[i].percent - lipoCurve[i-1].percent;
+      return lipoCurve[i-1].percent + ((millivolts - lipoCurve[i-1].millivolts) * dp + dv / 2) / dv;
+    }
+  }
+  return 100;
 }
 
 void calibrate() {
@@ -1030,8 +1064,9 @@ void loop() {
       float voltage = readBatteryVoltage();
       if (voltage < 3.2) lowBatteryMode();
       displayBattery(calcBatteryPercentage(voltage));
-    } else if (useWiFi) {
-      displayWiFiStrengh();
+    } else {
+      if (useWiFi) displayWiFiStrengh();
+      displayChargingState();
     }
   }
 
