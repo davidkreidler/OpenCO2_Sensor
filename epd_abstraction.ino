@@ -52,7 +52,10 @@ void clearMenu() {
     //refreshes = 1;
     displayWriteMeasuerments(co2, temperature, humidity);
     if (BatteryMode) displayBattery(calcBatteryPercentage(readBatteryVoltage()));
-    else if (useWiFi) displayWiFiStrengh(); 
+    else {
+      if (useWiFi) displayWiFiStrengh();
+      displayChargingState();
+    }
     updateDisplay();
 }
 
@@ -1991,6 +1994,18 @@ void displayWiFi(bool useWiFi) {
   updateDisplay();
 }
 
+/* hwsubrev 3 on USB power: flash below the WiFi symbol while charging */
+void displayChargingState() {
+  const unsigned char chargingIcon[] = {  // flash
+    0XFF,0XFF,0XFF,0XFF,0X7D,0XFF,0X3C,0XFF,0X1C,0X3F,0X0C,0X1F,0X04,0X0F,0X00,0X07,
+    0X80,0X63,0XE0,0X79,0XF8,0X7E,0XFE,0X7F,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF
+  };
+
+  if (HWSubRev < 3 || BatteryMode) return;
+                                                                //xStart,yStart,W_Image,H_Image
+  if (chargeState == CHARGING) Paint_DrawImage(chargingIcon, 40, 87, 16, 16);
+}
+
 void displayWiFiStrengh() {
   if (WiFi.status() != WL_CONNECTED) {
     const unsigned char wifiAP[] = {
@@ -2116,12 +2131,8 @@ void displayinfo() {
 
   Paint_DrawString_EN(1, 97, "Battery Voltage:", &Font16, WHITE, BLACK);
   char batteryvolt[12];
-  sprintf(batteryvolt, "%.2f", readBatteryVoltage());
-  strcat(batteryvolt, "V max: ");
+  sprintf(batteryvolt, "%.2fV", readBatteryVoltage());
   Paint_DrawString_EN(1, 113, batteryvolt, &Font16, WHITE, BLACK);
-  sprintf(batteryvolt, "%.2f", maxBatteryVoltage);
-  strcat(batteryvolt, "V");
-  Paint_DrawString_EN(122, 113, batteryvolt, &Font16, WHITE, BLACK);
 
   if (WiFi.status() == WL_CONNECTED) {
     char signalStrength[19] = "SNR:";
