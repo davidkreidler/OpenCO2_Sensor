@@ -52,7 +52,10 @@ void clearMenu() {
     //refreshes = 1;
     displayWriteMeasuerments(co2, temperature, humidity);
     if (BatteryMode) displayBattery(calcBatteryPercentage(readBatteryVoltage()));
-    else if (useWiFi) displayWiFiStrengh(); 
+    else {
+      if (useWiFi) displayWiFiStrengh();
+      displayChargingState();
+    }
     updateDisplay();
 }
 
@@ -309,18 +312,27 @@ void FUNMenu() {
             refreshes = 1;
             break;
           case SNAKE:
-            displaySnake();
+            while (displaySnake()) {}  // play again until a long press
             refreshes = 1;
             break;
-          /*case TICTACTOE:
-            displayTicTacToe();
+          case DINO:
+            while (displayDino()) {}  // play again until a long press
             refreshes = 1;
-            break;*/
+            break;
+          case BIRD:
+            while (displayBird()) {}  // play again until a long press
+            refreshes = 1;
+            break;
+          case TICTACTOE:
+            while (displayTicTacToe()) {}
+            refreshes = 1;
+            break;
           case EXIT_FUN:
             return;
         }
         setLED(co2);
         displayFUNMenu(selectedOption);
+        while (digitalRead(BUTTON) == 0) delay(20);  // a game ends while the button is still held
         menuStartTime = millis(); // display FUN Menu again for 20 sec
       } else { // goto next Menu point
         buttonPressedAgain = true; // display at least once
@@ -890,41 +902,258 @@ void invertSelected(uint8_t selectedOption) {
 #endif
 }
 
-void updateSnakeDisplay(int snakeHeadX, int snakeHeadY, int snakeTailX, int snakeTailY) {
-  Paint_DrawRectangle(snakeTailX*25, snakeTailY*25, snakeTailX*25+20, snakeTailY*25+20, WHITE, DOT_PIXEL_2X2, DRAW_FILL_FULL);      // delete tail
-  Paint_DrawRectangle(snakeHeadX*25+1, snakeHeadY*25+1, snakeHeadX*25+19, snakeHeadY*25+19, BLACK, DOT_PIXEL_2X2, DRAW_FILL_EMPTY); // add head
-  EPD_1IN54_V2_DisplayPart(BlackImage);
+int loadHighscore(const char* key) {
+  preferences.begin("co2-sensor", true);
+  int best = preferences.getInt(key, 0);
+  preferences.end();
+  return best;
 }
 
-enum direction {
-  DOWN,
-  LEFT,
-  UP,
-  RIGHT,
-  DIRECTION_COUNT
-};
-struct position {
-  int x;
-  int y;
-};
-struct position Snake[64];
-struct position Apple;
-int snakeLength = 1;
+// Shows the result and waits: short press = play again (true), long press = back to the menu (false)
+bool showGameOver(int score, const char* highscoreKey) {
+  int best = loadHighscore(highscoreKey);
+  bool record = score > best;
+  if (record) {
+    preferences.begin("co2-sensor", false);
+    preferences.putInt(highscoreKey, score);
+    preferences.end();
+  }
 
-void newApplePosition() {
-  Apple.x = rand() % (8);
-  Apple.y = rand() % (8);
-  for (int i=0; i<snakeLength; i++) {
-    if (Snake[i].x == Apple.x && Snake[i].y == Apple.y) {
-      newApplePosition();
-      return;
+  Paint_DrawString_EN(15, 88, "GAME OVER!", &Font24, WHITE, BLACK);
+  char text[32];
+  if (record) snprintf(text, sizeof(text), english ? "New record!" : "Neuer Rekord!");
+  else        snprintf(text, sizeof(text), english ? "Best: %d" : "Rekord: %d", best);
+  Paint_DrawString_EN(100 - strlen(text) * 11 / 2, 112, text, &Font16, WHITE, BLACK);
+  snprintf(text, sizeof(text), "%d", score);
+  if (score > 9999) {
+    Paint_DrawString_EN(100 - strlen(text) * 17 / 2, 150, text, &Font24, WHITE, BLACK);
+  } else {
+    Paint_DrawString_EN(100 - 23 * strlen(text), 200-70, text, &big, WHITE, BLACK);
+  }
+  snprintf(text, sizeof(text), english ? "Press: again  Hold: menu" : "Kurz: nochmal  Lang: Menue");
+  int x = 100 - strlen(text) * 7 / 2;
+  Paint_ClearWindows(x - 3, 64, x + strlen(text) * 7 + 3, 79, WHITE);
+  Paint_DrawString_EN(x, 66, text, &Font12, WHITE, BLACK);
+  EPD_1IN54_V2_DisplayPart(BlackImage);
+  detachInterrupt(digitalPinToInterrupt(BUTTON));
+  delay(1000);  // don't take a late jump or flap as answer
+
+  unsigned long waitStart = millis();
+  while (digitalRead(BUTTON) != 0) {
+    if (millis() - waitStart > 60000) return false;  // nobody playing anymore
+    delay(20);
+  }
+  unsigned long pressed = millis();
+  while (digitalRead(BUTTON) == 0) {
+    if (millis() - pressed > 1000) return false;  // long press: back to the menu right away, still held
+    delay(20);
+  }
+  return true;
+}
+
+/* Dino: jump over the cacti. Press the button to jump, hold it to jump higher.
+   Speeds, jump physics and obstacle gaps follow the offline dino game of the
+   Chromium project, slowed down to 80%: 48 steps per second in its 600x150
+   pixel world, drawn here at half size. The game runs in real time between
+   the e-paper refreshes. */
+#define DINO_GROUND 170     // y of the ground line on screen
+#define DINO_X 10           // left edge of the dino on screen
+#define DINO_SCALE 2        // sprite pixel size
+#define DINO_W (12*DINO_SCALE)
+#define DINO_H (12*DINO_SCALE)
+#define DINO_LUT_FRAMES 5   // drive frames per refresh, stock partial refresh uses 15
+#define DINO_STEP_US 20833  // one step of the original game, at 80% of its speed (16667 = original)
+
+// world: x and y in original pixels, the dino stands at x 50, its top at y 93 on the ground
+#define WORLD_WIDTH 600
+#define WORLD_DINO_X 50
+#define WORLD_GROUND_Y 93
+#define WORLD_MIN_JUMP_Y 63  // ground - MIN_JUMP_HEIGHT
+#define WORLD_MAX_JUMP_Y 30  // MAX_JUMP_HEIGHT
+#define WORLD_TO_SCREEN_X(x) ((int)(x) / 2 - (WORLD_DINO_X / 2 - DINO_X))
+
+// 12x12 sprite, bit 11 = left column. The last three rows are the legs.
+const uint16_t dinoBody[9] = {
+  0b000000111110,
+  0b000000101111,
+  0b000000111111,
+  0b000000111000,
+  0b100000111110,
+  0b110001111010,
+  0b111111111000,
+  0b011111111000,
+  0b001111110000,
+};
+const uint16_t dinoLegs[2][3] = {
+  { 0b000110110000,
+    0b000100010000,
+    0b000110011000 },
+  { 0b000110110000,
+    0b000011100000,
+    0b000001100000 },
+};
+// 24x7 cloud outline, bit 23 = left column
+const uint32_t cloudShape[7] = {
+  0b000000000011111000000000,
+  0b000000001100000110000000,
+  0b000011110000000001000000,
+  0b000100000000000000111000,
+  0b011000000000000000000110,
+  0b100000000000000000000001,
+  0b111111111111111111111111,
+};
+
+struct cactusType {
+  uint8_t width;          // original pixels
+  uint8_t height;         // screen pixels
+  uint8_t multipleSpeed;  // groups only from this speed on
+};
+const struct cactusType cactusTypes[2] = {
+  {17, 17, 4},  // small
+  {25, 25, 7},  // large
+};
+
+struct obstacle {
+  float x;          // left edge, original pixels
+  uint8_t type;
+  uint8_t size;     // cacti in the group
+  int gap;          // distance to the next obstacle
+  bool followed;    // next obstacle already created
+  bool active;
+};
+#define DINO_MAX_OBSTACLES 4
+
+struct cloud {
+  int x;            // original pixels
+  uint8_t y;        // screen pixels
+  int gap;
+  bool active;
+};
+#define DINO_MAX_CLOUDS 6
+
+volatile unsigned long dinoPressTime = 0, dinoReleaseTime = 0;
+volatile bool dinoPressed = false;
+
+void dinoButtonISR() {
+  if (digitalRead(BUTTON) == 0) {
+    dinoPressTime = micros();
+    dinoPressed = true;
+  } else {
+    dinoReleaseTime = micros();
+  }
+}
+
+int randomBetween(int min, int max) {
+  return min + rand() % (max - min + 1);
+}
+
+void fillRect(int x0, int y0, int x1, int y1) {
+  if (x0 < 0) x0 = 0;
+  if (x1 > 200) x1 = 200;
+  if (x0 < x1 && y0 < y1) Paint_ClearWindows(x0, y0, x1, y1, BLACK);
+}
+
+// Rectangle i (0..4) of one cactus on screen, false if it is empty
+bool cactusRect(int x, int w, int h, int i, int r[4]) {
+  int mid = x + w / 2;
+  int armY = DINO_GROUND - h / 2;
+  int armTop = armY - h / 4;
+  switch (i) {
+    case 0: r[0] = mid - 2;   r[1] = DINO_GROUND - h; r[2] = mid + 2;   r[3] = DINO_GROUND; break; // trunk
+    case 1: r[0] = x;         r[1] = armTop;          r[2] = x + 2;     r[3] = armY + 2;    break; // left arm
+    case 2: r[0] = x + w - 2; r[1] = armTop - 2;      r[2] = x + w;     r[3] = armY;        break; // right arm
+    case 3: r[0] = x + 2;     r[1] = armY;            r[2] = mid - 2;   r[3] = armY + 2;    break;
+    case 4: r[0] = mid + 2;   r[1] = armY - 2;        r[2] = x + w - 2; r[3] = armY;        break;
+  }
+  return r[0] < r[2] && r[1] < r[3];
+}
+
+int obstacleScreenX(struct obstacle* o) {
+  return WORLD_TO_SCREEN_X(o->x);
+}
+
+int obstacleScreenWidth(struct obstacle* o) {
+  return (cactusTypes[o->type].width + 1) / 2 * o->size;
+}
+
+// Rectangle i (0..5*size-1) of an obstacle on screen, false if it is empty
+bool obstacleRect(struct obstacle* o, int i, int r[4]) {
+  int w = (cactusTypes[o->type].width + 1) / 2;
+  return cactusRect(obstacleScreenX(o) + (i / 5) * w, w, cactusTypes[o->type].height, i % 5, r);
+}
+
+// Position of block i (0..143) of the dino sprite on screen, false if it is empty
+bool dinoBlock(int height, int legs, int i, int* x, int* y) {
+  int row = i / 12, col = i % 12;
+  uint16_t bits = row < 9 ? dinoBody[row] : dinoLegs[legs][row - 9];
+  if (!(bits & (1 << (11 - col)))) return false;
+  *x = DINO_X + col * DINO_SCALE;
+  *y = DINO_GROUND - DINO_H - height + row * DINO_SCALE;
+  return true;
+}
+
+bool dinoCollides(int height, int legs, struct obstacle* o) {
+  int x = obstacleScreenX(o);
+  if (x >= DINO_X + DINO_W || x + obstacleScreenWidth(o) <= DINO_X) return false;
+  int bx, by, r[4];
+  for (int b = 0; b < 144; b++) {
+    if (!dinoBlock(height, legs, b, &bx, &by)) continue;
+    for (int i = 0; i < 5 * o->size; i++) {
+      if (obstacleRect(o, i, r) && bx < r[2] && bx + DINO_SCALE > r[0] && by < r[3] && by + DINO_SCALE > r[1]) return true;
     }
   }
-  Paint_DrawLine(Apple.x*25+2, Apple.y*25+2, Apple.x*25+18, Apple.y*25+18, BLACK, DOT_PIXEL_2X2, LINE_STYLE_SOLID);
-  Paint_DrawLine(Apple.x*25+18, Apple.y*25+2, Apple.x*25+2, Apple.y*25+18, BLACK, DOT_PIXEL_2X2, LINE_STYLE_SOLID);
+  return false;
 }
 
-void displaySnake() {
+// Ground: 100 px segments, half of them with bumps and dips
+int groundBump(uint8_t type, int x) {
+  switch (type) {
+    case 1: return (x >= 20 && x < 28) ? 1 : (x >= 60 && x < 65) ? -1 : 0;
+    case 2: return (x >= 10 && x < 14) || (x >= 17 && x < 20) ? -1 : (x >= 14 && x < 17) ? -2 : (x >= 70 && x < 81) ? 1 : 0;
+    case 3: return (x >= 35 && x < 41) || (x >= 85 && x < 89) ? -1 : 0;
+  }
+  return 0;
+}
+
+uint8_t newGroundType() {
+  return rand() % 2 ? randomBetween(1, 3) : 0;
+}
+
+void addObstacle(struct obstacle* obstacles, uint8_t* history, float speed) {
+  struct obstacle* o = NULL;
+  for (int i = 0; i < DINO_MAX_OBSTACLES; i++) {
+    if (!obstacles[i].active) { o = &obstacles[i]; break; }
+  }
+  if (!o) return;
+  uint8_t type = rand() % 2;
+  if (history[0] == type && history[1] == type) type = !type;  // at most 2 of a kind in a row
+  history[1] = history[0];
+  history[0] = type;
+
+  const struct cactusType* t = &cactusTypes[type];
+  o->type = type;
+  o->size = randomBetween(1, 3);
+  if (t->multipleSpeed > speed) o->size = 1;
+  int width = t->width * o->size;
+  o->x = WORLD_WIDTH - width;
+  int minGap = (int)(width * speed + 120 * 0.6f + 0.5f);
+  o->gap = randomBetween(minGap, (int)(minGap * 1.5f + 0.5f));
+  o->followed = false;
+  o->active = true;
+}
+
+void addCloud(struct cloud* clouds, int x) {
+  for (int i = 0; i < DINO_MAX_CLOUDS; i++) {
+    if (clouds[i].active) continue;
+    clouds[i].x = x;
+    clouds[i].y = randomBetween(30, 90);
+    clouds[i].gap = randomBetween(100, 400);
+    clouds[i].active = true;
+    return;
+  }
+}
+
+bool displayDino() {
   Paint_Clear(WHITE);
   if (comingFromDeepSleep && HWSubRev > 1) {
     EPD_1IN54_V2_Init_Partial_After_Powerdown();
@@ -932,85 +1161,745 @@ void displaySnake() {
   } else {
     EPD_1IN54_V2_Init_Partial();
   }
+  EPD_1IN54_V2_SetPartialFrames(DINO_LUT_FRAMES);
 
-  Snake[0].x = 3;
-  Snake[0].y = 2;
-  Snake[1].x = 3;
-  Snake[1].y = 3;
-  enum direction snakeDirection = DOWN;
-  newApplePosition();
+  struct obstacle obstacles[DINO_MAX_OBSTACLES] = {};
+  struct cloud clouds[DINO_MAX_CLOUDS] = {};
+  uint8_t history[2] = {2, 2};  // last obstacle types
+  uint8_t ground[3] = {0, newGroundType(), newGroundType()};
+  float groundOffset = 0;       // original pixels, one segment is 200
+  addCloud(clouds, 300);
 
-  attachInterrupt(digitalPinToInterrupt(BUTTON), buttonInterrupt, FALLING);
+  int highscore = loadHighscore("dinoHigh");
+  float speed = 6;              // original pixels per step
+  float distance = 0;
+  float jumpY = WORLD_GROUND_Y; // top of the dino
+  float jumpVelocity = 0;
+  bool jumping = false, reachedMinHeight = false;
+  bool crashed = false;
+  unsigned long jumpStart = 0;
+
+  dinoPressed = false;
+  attachInterrupt(digitalPinToInterrupt(BUTTON), dinoButtonISR, CHANGE);
+  unsigned long start = micros();
+  unsigned long steps = 0;
+
   while (true) {
-    updateSnakeDisplay(Snake[snakeLength].x, Snake[snakeLength].y, Snake[0].x, Snake[0].y);
+    int height = (WORLD_GROUND_Y - (int)jumpY) / 2;
+    int legs = jumping ? 0 : (steps / 5) & 1;  // run animation at 12 fps
 
-    if (buttonPressedAgain) {
-      snakeDirection = (enum direction)((snakeDirection + 1) % DIRECTION_COUNT);
-      buttonPressedAgain = false;
+    // draw the frame
+    Paint_Clear(WHITE);
+    char score[8];
+    snprintf(score, sizeof(score), "%05d", (int)(distance * 0.025f + 0.5f));
+    Paint_DrawString_EN(200 - 2 - 11 * strlen(score), 4, score, &Font16, WHITE, BLACK);
+    if (highscore > 0) {
+      char hi[12];
+      snprintf(hi, sizeof(hi), "HI %05d", highscore);
+      Paint_DrawString_EN(200 - 2 - 11 * strlen(score) - 11 - 11 * strlen(hi), 4, hi, &Font16, WHITE, BLACK);
+    }
+    for (int i = 0; i < DINO_MAX_CLOUDS; i++) {
+      if (!clouds[i].active) continue;
+      int x0 = WORLD_TO_SCREEN_X(clouds[i].x);
+      for (int row = 0; row < 7; row++)
+        for (int col = 0; col < 24; col++)
+          if ((cloudShape[row] & (1UL << (23 - col))) && x0 + col >= 0 && x0 + col < 200)
+            Paint_SetPixel(x0 + col, clouds[i].y + row, BLACK);
+    }
+    int shift = (int)groundOffset / 2;
+    for (int x = 0; x < 200; x++) {
+      int segment = (x + shift) / 100;
+      int pos = (x + shift) % 100;
+      Paint_SetPixel(x, DINO_GROUND + groundBump(ground[segment], pos), BLACK);
+      if ((pos * 7 + ground[segment] * 13) % 41 == 0) fillRect(x, DINO_GROUND + 5, x + 3, DINO_GROUND + 6);  // pebbles
+      if ((pos * 11 + ground[segment] * 5) % 53 == 0) fillRect(x, DINO_GROUND + 10, x + 2, DINO_GROUND + 11);
+    }
+    int r[4], bx, by;
+    for (int i = 0; i < DINO_MAX_OBSTACLES; i++) {
+      if (!obstacles[i].active) continue;
+      for (int j = 0; j < 5 * obstacles[i].size; j++) {
+        if (obstacleRect(&obstacles[i], j, r)) fillRect(r[0], r[1], r[2], r[3]);
+      }
+    }
+    for (int b = 0; b < 144; b++) {
+      if (dinoBlock(height, legs, b, &bx, &by)) fillRect(bx, by, bx + DINO_SCALE, by + DINO_SCALE);
+    }
+    EPD_1IN54_V2_DisplayPartFast(BlackImage);
+    if (crashed) {
+      EPD_1IN54_V2_PowerOff();
+      EPD_1IN54_V2_SetPartialFrames(15); // stock waveform for a clean game over screen
+      return showGameOver((int)(distance * 0.025f + 0.5f), "dinoHigh");
     }
 
-    if ( Snake[snakeLength].x == Apple.x && Snake[snakeLength].y == Apple.y) {
-      snakeLength++;
-      Snake[snakeLength].x = Snake[snakeLength-1].x;
-      Snake[snakeLength].y = Snake[snakeLength-1].y;
-      newApplePosition();
-    }
+    // run the game steps of the time that passed
+    unsigned long due = (micros() - start) / DINO_STEP_US;
+    while (steps < due) {
+      steps++;
+      unsigned long now = start + steps * DINO_STEP_US;
 
-    for(int i=0; i<snakeLength-1; i++) {
-      if (Snake[snakeLength].x == Snake[i].x
-       && Snake[snakeLength].y == Snake[i].y ) {
-        gameOver();
-        return;
-       }
-    }
+      // jump: press starts it, releasing early makes it lower
+      if (dinoPressed && (long)(now - dinoPressTime) >= 0) {
+        dinoPressed = false;
+        if (!jumping) {
+          jumping = true;
+          jumpStart = dinoPressTime;
+          jumpVelocity = -10 - speed / 10;
+          reachedMinHeight = false;
+        }
+      }
+      if (jumping) {
+        unsigned long released = dinoReleaseTime;
+        if ((long)(released - jumpStart) > 0 && (long)(now - released) >= 0 && (long)(now - released) < DINO_STEP_US) {
+          if (reachedMinHeight && jumpVelocity < -5) jumpVelocity = -5;  // endJump on release
+        }
+        jumpY += roundf(jumpVelocity);
+        jumpVelocity += 0.6f;
+        if (jumpY < WORLD_MIN_JUMP_Y) reachedMinHeight = true;
+        if (jumpY < WORLD_MAX_JUMP_Y && reachedMinHeight && jumpVelocity < -5) jumpVelocity = -5;
+        if (jumpY > WORLD_GROUND_Y) {
+          jumpY = WORLD_GROUND_Y;
+          jumping = false;
+        }
+      }
 
-    for(int i=0; i<snakeLength; i++) {
-      Snake[i].x = Snake[i+1].x;
-      Snake[i].y = Snake[i+1].y;
-    }
+      // obstacles
+      struct obstacle* last = NULL;
+      for (int i = 0; i < DINO_MAX_OBSTACLES; i++) {
+        struct obstacle* o = &obstacles[i];
+        if (!o->active) continue;
+        o->x -= floorf(speed);
+        if (obstacleScreenX(o) + obstacleScreenWidth(o) <= 0) o->active = false;  // left the screen
+        else if (!last || o->x > last->x) last = o;
+      }
+      if (steps * DINO_STEP_US > 3000000) {  // no obstacles in the first 3 s
+        if (!last) {
+          addObstacle(obstacles, history, speed);
+        } else if (!last->followed && last->x + cactusTypes[last->type].width * last->size + last->gap < WORLD_WIDTH) {
+          addObstacle(obstacles, history, speed);
+          last->followed = true;
+        }
+      }
 
-    switch (snakeDirection) {
-      case DOWN:
-        Snake[snakeLength].y = Snake[snakeLength].y+1;
-        break;
-      case LEFT:
-        Snake[snakeLength].x = Snake[snakeLength].x-1;
-        break;
-      case UP:
-        Snake[snakeLength].y = Snake[snakeLength].y-1;
-        break;
-      case RIGHT:
-        Snake[snakeLength].x = Snake[snakeLength].x+1;
-        break;
-      case DIRECTION_COUNT:
-        break;
-    }
+      // clouds and ground
+      struct cloud* lastCloud = NULL;
+      int cloudCount = 0;
+      for (int i = 0; i < DINO_MAX_CLOUDS; i++) {
+        if (!clouds[i].active) continue;
+        clouds[i].x -= 1;
+        if (clouds[i].x + 48 <= 0) { clouds[i].active = false; continue; }
+        cloudCount++;
+        if (!lastCloud || clouds[i].x > lastCloud->x) lastCloud = &clouds[i];
+      }
+      if (!lastCloud || (cloudCount < DINO_MAX_CLOUDS && WORLD_WIDTH - lastCloud->x > lastCloud->gap && rand() % 2)) {
+        addCloud(clouds, WORLD_WIDTH);
+      }
+      groundOffset += floorf(speed);
+      if (groundOffset >= 200) {
+        groundOffset -= 200;
+        ground[0] = ground[1];
+        ground[1] = ground[2];
+        ground[2] = newGroundType();
+      }
 
-    if (Snake[snakeLength].x > 7
-     || Snake[snakeLength].x < 0
-     || Snake[snakeLength].y > 7
-     || Snake[snakeLength].y < 0 ) {
-      gameOver();
-      return;
-     }
+      // collision
+      int h = (WORLD_GROUND_Y - (int)jumpY) / 2;
+      int l = jumping ? 0 : (steps / 5) & 1;
+      for (int i = 0; i < DINO_MAX_OBSTACLES; i++) {
+        if (obstacles[i].active && dinoCollides(h, l, &obstacles[i])) crashed = true;
+      }
+      if (crashed) break;  // draw this moment, then end the game
+
+      distance += speed;
+      if (speed < 13) speed += 0.001f;
+    }
   }
 }
 
-void gameOver() {
-  Paint_DrawString_EN(15, 88, "GAME OVER!", &Font24, WHITE, BLACK);
-  int x = 100-23;
-  if (snakeLength>9) x-=23;
-  if (snakeLength>99) x-=23;
-  Paint_DrawNum(x, 200-70, snakeLength-1, &big, BLACK, WHITE);
-  EPD_1IN54_V2_DisplayPart(BlackImage);
-  detachInterrupt(digitalPinToInterrupt(BUTTON));
-  snakeLength = 1;
-  delay(1000);
-  while (digitalRead(BUTTON) != 0) delay(100); // wait for button press
+/* Snake: press the button to turn clockwise. The snake gets faster with every
+   apple. Like Dino it runs in real time between the fast e-paper refreshes,
+   presses are queued and used one per move. */
+#define SNAKE_CELL 14         // cell size in pixels
+#define SNAKE_COLS 12
+#define SNAKE_ROWS 12
+#define SNAKE_X0 16           // top left corner of the playfield, border from x 14 to 185
+#define SNAKE_Y0 24           // border from y 22 to 193
+#define SNAKE_C (SNAKE_CELL / 2)  // cell centre
+#define SNAKE_START_US 300000 // time per move at the start
+#define SNAKE_MIN_US 130000   // fastest time per move
+#define SNAKE_FASTER_US 8000  // faster per apple
+
+enum snakeDirection { SNAKE_RIGHT, SNAKE_DOWN, SNAKE_LEFT, SNAKE_UP };
+const int8_t snakeDX[4] = {1, 0, -1, 0};
+const int8_t snakeDY[4] = {0, 1, 0, -1};
+
+struct cell {
+  int8_t x;
+  int8_t y;
+};
+struct cell snakeBody[SNAKE_COLS * SNAKE_ROWS];  // [0] = tail
+
+// Debounced button presses for the games, queued with their time
+#define GAME_QUEUE 4
+volatile unsigned long gamePresses[GAME_QUEUE];
+volatile uint8_t gamePressHead = 0, gamePressTail = 0;
+volatile unsigned long gameLastPress = 0, gameLastRelease = 0;
+
+void gameButtonISR() {
+  unsigned long now = micros();
+  if (digitalRead(BUTTON)) {
+    gameLastRelease = now;
+    return;
+  }
+  // contact bounce: a press only counts after 50 ms released and 150 ms after the last press
+  if (now - gameLastRelease < 50000 || now - gameLastPress < 150000) return;
+  gameLastPress = now;
+  uint8_t next = (gamePressHead + 1) % GAME_QUEUE;
+  if (next == gamePressTail) return;  // queue full
+  gamePresses[gamePressHead] = now;
+  gamePressHead = next;
 }
 
-void displayTicTacToe() {
-  return;
+void startGameButton() {
+  gamePressHead = gamePressTail = 0;
+  gameLastPress = gameLastRelease = micros();
+  attachInterrupt(digitalPinToInterrupt(BUTTON), gameButtonISR, CHANGE);
+}
+
+// true if a press happened up to the given time (micros), removes it from the queue
+bool takeGamePress(unsigned long until) {
+  if (gamePressTail == gamePressHead || (long)(until - gamePresses[gamePressTail]) < 0) return false;
+  gamePressTail = (gamePressTail + 1) % GAME_QUEUE;
+  return true;
+}
+
+int cellX(int x) { return SNAKE_X0 + x * SNAKE_CELL; }
+int cellY(int y) { return SNAKE_Y0 + y * SNAKE_CELL; }
+
+void drawApple(int x, int y, bool small) {  // x, y = top left corner of a cell
+  int cx = x + SNAKE_C, cy = y + SNAKE_C + 1;
+  int r = small ? 3 : 5;
+  Paint_DrawCircle(cx, cy, r, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
+  Paint_SetPixel(cx - 1, cy - 2, WHITE);  // shine
+  Paint_DrawLine(cx, cy - r - 2, cx, cy - r, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);          // stem
+  Paint_DrawLine(cx + 1, cy - r - 1, cx + 3, cy - r - 3, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID); // leaf
+  Paint_SetPixel(cx + 2, cy - r - 1, BLACK);
+}
+
+void drawSnake(int length, int dir) {
+  // body: 10 px wide band through the cell centres, with a scale dot in every other segment
+  for (int i = 0; i < length; i++) {
+    int x = cellX(snakeBody[i].x), y = cellY(snakeBody[i].y);
+    int inset = i == 0 ? SNAKE_C - 3 : SNAKE_C - 5;  // thinner tail
+    fillRect(x + inset, y + inset, x + SNAKE_CELL - inset, y + SNAKE_CELL - inset);
+    if (i > 0) {  // bridge to the previous segment
+      int px = cellX(snakeBody[i - 1].x), py = cellY(snakeBody[i - 1].y);
+      int pinset = i - 1 == 0 ? SNAKE_C - 3 : SNAKE_C - 5;
+      if (py == y) fillRect(min(px, x) + SNAKE_C, y + pinset, max(px, x) + SNAKE_C, y + SNAKE_CELL - pinset);
+      else         fillRect(x + pinset, min(py, y) + SNAKE_C, x + SNAKE_CELL - pinset, max(py, y) + SNAKE_C);
+    }
+    if (i > 0 && i < length - 1 && i % 2) Paint_ClearWindows(x + SNAKE_C - 1, y + SNAKE_C - 1, x + SNAKE_C + 1, y + SNAKE_C + 1, WHITE);
+  }
+  // head: bigger, rounded, eyes looking ahead
+  int x = cellX(snakeBody[length - 1].x), y = cellY(snakeBody[length - 1].y);
+  fillRect(x + 1, y + 2, x + SNAKE_CELL - 1, y + SNAKE_CELL - 2);
+  fillRect(x + 2, y + 1, x + SNAKE_CELL - 2, y + SNAKE_CELL - 1);
+  int ex = snakeDX[dir], ey = snakeDY[dir];
+  // two eyes side by side across the direction of travel, moved towards the front
+  int fx = x + SNAKE_C + ex * 2, fy = y + SNAKE_C + ey * 2;
+  int sx = ey ? 1 : 0, sy = ex ? 1 : 0;  // across
+  Paint_ClearWindows(fx - 3 * sx - 1, fy - 3 * sy - 1, fx - 3 * sx + 1, fy - 3 * sy + 1, WHITE);
+  Paint_ClearWindows(fx + 3 * sx - 1, fy + 3 * sy - 1, fx + 3 * sx + 1, fy + 3 * sy + 1, WHITE);
+}
+
+void newApple(struct cell* apple, int length) {
+  for (int tries = 0; tries < 1000; tries++) {
+    apple->x = rand() % SNAKE_COLS;
+    apple->y = rand() % SNAKE_ROWS;
+    bool free = true;
+    for (int i = 0; i < length; i++) {
+      if (snakeBody[i].x == apple->x && snakeBody[i].y == apple->y) { free = false; break; }
+    }
+    if (free) return;
+  }
+}
+
+bool displaySnake() {
+  Paint_Clear(WHITE);
+  if (comingFromDeepSleep && HWSubRev > 1) {
+    EPD_1IN54_V2_Init_Partial_After_Powerdown();
+    EPD_1IN54_V2_writePrevImage(BlackImage);
+  } else {
+    EPD_1IN54_V2_Init_Partial();
+  }
+  EPD_1IN54_V2_SetPartialFrames(DINO_LUT_FRAMES);
+
+  int length = 3;
+  for (int i = 0; i < length; i++) snakeBody[i] = {(int8_t)(2 + i), SNAKE_ROWS / 2};
+  int dir = SNAKE_RIGHT;
+  struct cell apple;
+  newApple(&apple, length);
+  int apples = 0;
+  int highscore = loadHighscore("snakeHigh");
+  unsigned long moveTime = SNAKE_START_US;
+  bool crashed = false;
+
+  startGameButton();
+  unsigned long nextMove = micros() + moveTime;
+
+  while (true) {
+    // draw the frame
+    Paint_Clear(WHITE);
+    Paint_DrawRectangle(SNAKE_X0 - 2, SNAKE_Y0 - 2, SNAKE_X0 + SNAKE_COLS * SNAKE_CELL + 1, SNAKE_Y0 + SNAKE_ROWS * SNAKE_CELL + 1,
+                        BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+    drawApple(SNAKE_X0 - 4, 4, true);
+    char score[8];
+    snprintf(score, sizeof(score), "%d", apples);
+    Paint_DrawString_EN(SNAKE_X0 + 10, 5, score, &Font16, WHITE, BLACK);
+    if (highscore > 0) {
+      snprintf(score, sizeof(score), "HI %d", highscore);
+      Paint_DrawString_EN(SNAKE_X0 + SNAKE_COLS * SNAKE_CELL - 11 * strlen(score), 5, score, &Font16, WHITE, BLACK);
+    }
+    drawApple(cellX(apple.x), cellY(apple.y), false);
+    drawSnake(length, dir);
+    EPD_1IN54_V2_DisplayPartFast(BlackImage);
+    if (crashed) {
+      EPD_1IN54_V2_PowerOff();
+      EPD_1IN54_V2_SetPartialFrames(15); // stock waveform for a clean game over screen
+      return showGameOver(apples, "snakeHigh");
+    }
+
+    // run the moves of the time that passed
+    while ((long)(micros() - nextMove) >= 0) {
+      if (takeGamePress(nextMove)) dir = (dir + 1) % 4;  // turn clockwise
+      struct cell head = snakeBody[length - 1];
+      head.x += snakeDX[dir];
+      head.y += snakeDY[dir];
+      bool grow = head.x == apple.x && head.y == apple.y;
+      if (head.x < 0 || head.x >= SNAKE_COLS || head.y < 0 || head.y >= SNAKE_ROWS) crashed = true;
+      for (int i = grow ? 0 : 1; i < length && !crashed; i++) {  // the tail moves away unless the snake grows
+        if (snakeBody[i].x == head.x && snakeBody[i].y == head.y) crashed = true;
+      }
+      if (crashed) break;  // draw this moment, then end the game
+      if (grow) {
+        snakeBody[length++] = head;
+        apples++;
+        if (length == SNAKE_COLS * SNAKE_ROWS) { crashed = true; break; }  // board full, you win
+        newApple(&apple, length);
+        if (moveTime > SNAKE_MIN_US + SNAKE_FASTER_US) moveTime -= SNAKE_FASTER_US;
+      } else {
+        memmove(&snakeBody[0], &snakeBody[1], (length - 1) * sizeof(struct cell));
+        snakeBody[length - 1] = head;
+      }
+      nextMove += moveTime;
+    }
+  }
+}
+
+/* Bird: press the button to flap and fly through the gaps between the pipes.
+   Runs in real time between the fast e-paper refreshes, the first press starts. */
+#define BIRD_STEP_US 20000   // 50 physics steps per second
+#define BIRD_X 50            // centre of the bird
+#define BIRD_R 7             // body radius
+#define BIRD_START_Y 90
+#define BIRD_GROUND 186      // top of the ground
+#define BIRD_GRAVITY 0.08f   // pixels per step per step
+#define BIRD_FLAP -2.0f      // velocity right after a flap
+#define BIRD_MAX_FALL 3.0f
+#define PIPE_W 22
+#define PIPE_CAP 6           // height of the wider pipe end
+#define PIPE_GAP 64
+#define PIPE_SPACING 104     // from one pipe to the next
+#define PIPE_MARGIN 24       // smallest pipe length
+#define BIRD_PIPES 3
+
+struct pipe {
+  int x;       // left edge
+  int gapTop;  // y where the gap starts
+  bool passed;
+};
+
+void outlineRect(int x0, int y0, int x1, int y1) {  // x1, y1 exclusive
+  fillRect(x0, y0, x1, y0 + 1);
+  fillRect(x0, y1 - 1, x1, y1);
+  fillRect(x0, y0, x0 + 1, y1);
+  fillRect(x1 - 1, y0, x1, y1);
+}
+
+void drawPipePart(int x0, int y0, int x1, int y1) {
+  outlineRect(x0, y0, x1, y1);
+  fillRect(x0 + 4, y0 + 1, x0 + 6, y1 - 1);  // shading stripe
+}
+
+void drawPipe(struct pipe* p) {
+  int bottom = p->gapTop + PIPE_GAP;
+  drawPipePart(p->x + 2, 0, p->x + PIPE_W - 2, p->gapTop - PIPE_CAP + 1);
+  drawPipePart(p->x, p->gapTop - PIPE_CAP, p->x + PIPE_W, p->gapTop);
+  drawPipePart(p->x, bottom, p->x + PIPE_W, bottom + PIPE_CAP);
+  drawPipePart(p->x + 2, bottom + PIPE_CAP - 1, p->x + PIPE_W - 2, BIRD_GROUND);
+}
+
+void drawBird(int y, int wing) {  // wing: 0 = up, 1 = middle, 2 = down
+  Paint_DrawCircle(BIRD_X, y, BIRD_R, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+  Paint_DrawCircle(BIRD_X + 3, y - 3, 2, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);  // eye
+  Paint_SetPixel(BIRD_X + 4, y - 4, WHITE);
+  fillRect(BIRD_X + 6, y, BIRD_X + 12, y + 2);  // beak
+  fillRect(BIRD_X + 6, y + 2, BIRD_X + 10, y + 3);
+  const int8_t wingY[3] = {-3, 1, 3};
+  Paint_DrawCircle(BIRD_X - 4, y + wingY[wing], 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
+  fillRect(BIRD_X - 11, y - 2, BIRD_X - 7, y);  // tail
+}
+
+bool birdHitsPipe(int y, struct pipe* p) {
+  int x0 = BIRD_X - BIRD_R + 1, x1 = BIRD_X + 10, y0 = y - BIRD_R + 1, y1 = y + BIRD_R - 1;
+  if (x1 <= p->x || x0 >= p->x + PIPE_W) return false;
+  return y0 < p->gapTop || y1 > p->gapTop + PIPE_GAP;
+}
+
+int newGapTop(int previous) {
+  int gap = previous + randomBetween(-50, 50);
+  if (gap < PIPE_MARGIN) gap = PIPE_MARGIN;
+  if (gap > BIRD_GROUND - PIPE_GAP - PIPE_MARGIN) gap = BIRD_GROUND - PIPE_GAP - PIPE_MARGIN;
+  return gap;
+}
+
+bool displayBird() {
+  Paint_Clear(WHITE);
+  if (comingFromDeepSleep && HWSubRev > 1) {
+    EPD_1IN54_V2_Init_Partial_After_Powerdown();
+    EPD_1IN54_V2_writePrevImage(BlackImage);
+  } else {
+    EPD_1IN54_V2_Init_Partial();
+  }
+  EPD_1IN54_V2_SetPartialFrames(DINO_LUT_FRAMES);
+
+  struct pipe pipes[BIRD_PIPES];
+  int gapTop = (BIRD_GROUND - PIPE_GAP) / 2;
+  for (int i = 0; i < BIRD_PIPES; i++) {
+    gapTop = newGapTop(gapTop);
+    pipes[i] = {240 + i * PIPE_SPACING, gapTop, false};
+  }
+  float y = BIRD_START_Y, velocity = 0;
+  int flapSteps = 0;   // wing up for a moment after a flap
+  int score = 0;
+  int highscore = loadHighscore("birdHigh");
+  bool started = false, crashed = false;
+  unsigned long groundShift = 0;
+
+  startGameButton();
+  unsigned long start = micros();
+  unsigned long steps = 0;
+
+  while (true) {
+    // draw the frame
+    Paint_Clear(WHITE);
+    for (int i = 0; i < BIRD_PIPES; i++) drawPipe(&pipes[i]);
+    fillRect(0, BIRD_GROUND, 200, BIRD_GROUND + 1);
+    for (int row = 3; row < 200 - BIRD_GROUND; row++) {  // moving hatched ground
+      for (int x = 0; x < 200; x++) {
+        if ((x + groundShift + row) % 10 < 2) Paint_SetPixel(x, BIRD_GROUND + row, BLACK);
+      }
+    }
+    int wing = flapSteps > 0 ? 0 : velocity > 1.5f ? 2 : 1;
+    if (!started) wing = (steps / 8) % 3;
+    drawBird((int)y, wing);
+    char text[24];
+    snprintf(text, sizeof(text), "%d", score);
+    Paint_DrawString_EN(100 - strlen(text) * 17 / 2, 4, text, &Font24, WHITE, BLACK);
+    if (highscore > 0) {
+      snprintf(text, sizeof(text), "HI %d", highscore);
+      Paint_DrawString_EN(200 - 3 - 7 * strlen(text), 8, text, &Font12, WHITE, BLACK);
+    }
+    if (!started) {
+      snprintf(text, sizeof(text), english ? "Press to fly" : "Druecken!");
+      Paint_DrawString_EN(100 - strlen(text) * 11 / 2, 130, text, &Font16, WHITE, BLACK);
+    }
+    EPD_1IN54_V2_DisplayPartFast(BlackImage);
+    if (crashed) {
+      EPD_1IN54_V2_PowerOff();
+      EPD_1IN54_V2_SetPartialFrames(15); // stock waveform for a clean game over screen
+      return showGameOver(score, "birdHigh");
+    }
+
+    // run the steps of the time that passed
+    unsigned long due = (micros() - start) / BIRD_STEP_US;
+    while (steps < due) {
+      steps++;
+      unsigned long now = start + steps * BIRD_STEP_US;
+      if (takeGamePress(now)) {
+        started = true;
+        velocity = BIRD_FLAP;
+        flapSteps = 10;
+      }
+      if (!started) {  // hover until the first press
+        int t = (steps / 6) % 8;  // bob up and down
+        y = BIRD_START_Y + (t < 4 ? t : 8 - t) - 2;
+        groundShift++;
+        continue;
+      }
+      if (flapSteps > 0) flapSteps--;
+      velocity += BIRD_GRAVITY;
+      if (velocity > BIRD_MAX_FALL) velocity = BIRD_MAX_FALL;
+      y += velocity;
+      if (y < BIRD_R + 1) {  // ceiling
+        y = BIRD_R + 1;
+        velocity = 0;
+      }
+      groundShift++;
+
+      int rightmost = 0;
+      for (int i = 0; i < BIRD_PIPES; i++) {
+        pipes[i].x--;
+        rightmost = max(rightmost, pipes[i].x);
+      }
+      for (int i = 0; i < BIRD_PIPES; i++) {
+        struct pipe* p = &pipes[i];
+        if (!p->passed && p->x + PIPE_W < BIRD_X - BIRD_R) {
+          p->passed = true;
+          score++;
+        }
+        if (p->x + PIPE_W < 0) {  // reuse it on the right
+          p->x = rightmost + PIPE_SPACING;
+          p->gapTop = newGapTop(gapTop);
+          gapTop = p->gapTop;
+          p->passed = false;
+        }
+        if (birdHitsPipe((int)y, p)) crashed = true;
+      }
+      if (y + BIRD_R >= BIRD_GROUND) {
+        y = BIRD_GROUND - BIRD_R;
+        crashed = true;
+      }
+      if (crashed) break;  // draw this moment, then end the game
+    }
+  }
+}
+
+/* Tic-Tac-Toe against the sensor: short press moves the cursor to the next
+   free cell, holding the button places your X. Keep winning rounds for a high
+   score, draws don't end the run. */
+#define TTT_X0 19
+#define TTT_Y0 24
+#define TTT_CELL 54
+#define TTT_HOLD_MS 700
+#define TTT_EMPTY 0
+#define TTT_PLAYER 1
+#define TTT_CPU 2
+#define TTT_DRAW 3
+
+const uint8_t tttLines[8][3] = {
+  {0, 1, 2}, {3, 4, 5}, {6, 7, 8},  // rows
+  {0, 3, 6}, {1, 4, 7}, {2, 5, 8},  // columns
+  {0, 4, 8}, {2, 4, 6},             // diagonals
+};
+
+// Winner (TTT_PLAYER, TTT_CPU), TTT_DRAW or TTT_EMPTY while the game goes on
+int tttResult(const uint8_t* board, int* line) {
+  for (int i = 0; i < 8; i++) {
+    uint8_t a = board[tttLines[i][0]];
+    if (a != TTT_EMPTY && a == board[tttLines[i][1]] && a == board[tttLines[i][2]]) {
+      *line = i;
+      return a;
+    }
+  }
+  for (int i = 0; i < 9; i++) if (board[i] == TTT_EMPTY) return TTT_EMPTY;
+  return TTT_DRAW;
+}
+
+int tttWinningMove(uint8_t* board, uint8_t who) {
+  int line;
+  for (int i = 0; i < 9; i++) {
+    if (board[i] != TTT_EMPTY) continue;
+    board[i] = who;
+    bool wins = tttResult(board, &line) == who;
+    board[i] = TTT_EMPTY;
+    if (wins) return i;
+  }
+  return -1;
+}
+
+int tttRandomFree(const uint8_t* board, const uint8_t* cells, int count) {
+  int free[9], n = 0;
+  for (int i = 0; i < count; i++) if (board[cells[i]] == TTT_EMPTY) free[n++] = cells[i];
+  return n ? free[rand() % n] : -1;
+}
+
+// Score of the board for the sensor with perfect play from both sides (alpha-beta minimax)
+int tttMinimax(uint8_t* board, bool cpuTurn, int depth, int alpha, int beta) {
+  int line;
+  int result = tttResult(board, &line);
+  if (result == TTT_CPU) return 10 - depth;  // win sooner is better
+  if (result == TTT_PLAYER) return depth - 10;
+  if (result == TTT_DRAW) return 0;
+  for (int i = 0; i < 9 && alpha < beta; i++) {
+    if (board[i] != TTT_EMPTY) continue;
+    board[i] = cpuTurn ? TTT_CPU : TTT_PLAYER;
+    int score = tttMinimax(board, !cpuTurn, depth + 1, alpha, beta);
+    board[i] = TTT_EMPTY;
+    if (cpuTurn) alpha = max(alpha, score);
+    else         beta = min(beta, score);
+  }
+  return cpuTurn ? alpha : beta;
+}
+
+int tttBestMove(uint8_t* board) {
+  int best = -100, bestMoves[9], count = 0;
+  for (int i = 0; i < 9; i++) {
+    if (board[i] != TTT_EMPTY) continue;
+    board[i] = TTT_CPU;
+    int score = tttMinimax(board, false, 1, -100, 100);
+    board[i] = TTT_EMPTY;
+    if (score > best) { best = score; count = 0; }
+    if (score == best) bestMoves[count++] = i;
+  }
+  return bestMoves[rand() % count];  // random among equally good moves
+}
+
+// Gets stronger with every win. With perfect play from you, your chance to win a round
+// is about 92% / 62% (you / sensor starts) at 0 wins and 50% / 14% from 5 wins on.
+int tttCpuMove(uint8_t* board, int wins) {
+  int perfect = min(10 * wins, 60);      // % of moves played perfectly
+  int block = min(50 + 10 * wins, 100);  // % chance to block your winning move
+  const uint8_t all[9] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+  int freeCells = 0;
+  for (int i = 0; i < 9; i++) if (board[i] == TTT_EMPTY) freeCells++;
+  if (freeCells == 9) return tttRandomFree(board, all, 9);  // random opening
+  if (rand() % 100 < perfect) return tttBestMove(board);
+  int move = tttWinningMove(board, TTT_CPU);
+  if (move < 0 && rand() % 100 < block) move = tttWinningMove(board, TTT_PLAYER);
+  if (move < 0 && board[4] == TTT_EMPTY && rand() % 2) move = 4;
+  if (move < 0) move = tttRandomFree(board, all, 9);
+  return move;
+}
+
+int tttNextFree(const uint8_t* board, int from) {
+  for (int i = 0; i < 9; i++) {
+    int cell = (from + i) % 9;
+    if (board[cell] == TTT_EMPTY) return cell;
+  }
+  return -1;
+}
+
+int tttCellX(int cell) { return TTT_X0 + (cell % 3) * TTT_CELL + TTT_CELL / 2; }
+int tttCellY(int cell) { return TTT_Y0 + (cell / 3) * TTT_CELL + TTT_CELL / 2; }
+
+void drawTicTacToe(const uint8_t* board, int cursor, int winLine, const char* message, int wins, int highscore) {
+  Paint_Clear(WHITE);
+  char text[32];
+  if (message) {
+    Paint_DrawString_EN(100 - strlen(message) * 11 / 2, 4, message, &Font16, WHITE, BLACK);
+  } else {
+    snprintf(text, sizeof(text), english ? "Wins: %d" : "Siege: %d", wins);
+    Paint_DrawString_EN(4, 4, text, &Font16, WHITE, BLACK);
+    if (highscore > 0) {
+      snprintf(text, sizeof(text), "HI %d", highscore);
+      Paint_DrawString_EN(200 - 4 - 11 * strlen(text), 4, text, &Font16, WHITE, BLACK);
+    }
+  }
+  for (int i = 1; i < 3; i++) {  // grid
+    int x = TTT_X0 + i * TTT_CELL, y = TTT_Y0 + i * TTT_CELL;
+    fillRect(x - 1, TTT_Y0 + 4, x + 1, TTT_Y0 + 3 * TTT_CELL - 4);
+    fillRect(TTT_X0 + 4, y - 1, TTT_X0 + 3 * TTT_CELL - 4, y + 1);
+  }
+  for (int i = 0; i < 9; i++) {
+    int cx = tttCellX(i), cy = tttCellY(i);
+    if (board[i] == TTT_PLAYER) {
+      Paint_DrawLine(cx - 14, cy - 14, cx + 14, cy + 14, BLACK, DOT_PIXEL_3X3, LINE_STYLE_SOLID);
+      Paint_DrawLine(cx - 14, cy + 14, cx + 14, cy - 14, BLACK, DOT_PIXEL_3X3, LINE_STYLE_SOLID);
+    } else if (board[i] == TTT_CPU) {
+      Paint_DrawCircle(cx, cy, 15, BLACK, DOT_PIXEL_3X3, DRAW_FILL_EMPTY);
+    }
+  }
+  if (cursor >= 0) {  // corner brackets around the selected cell
+    int x0 = tttCellX(cursor) - TTT_CELL / 2 + 5, y0 = tttCellY(cursor) - TTT_CELL / 2 + 5;
+    int x1 = x0 + TTT_CELL - 10, y1 = y0 + TTT_CELL - 10;
+    fillRect(x0, y0, x0 + 10, y0 + 2);  fillRect(x0, y0, x0 + 2, y0 + 10);
+    fillRect(x1 - 10, y0, x1, y0 + 2);  fillRect(x1 - 2, y0, x1, y0 + 10);
+    fillRect(x0, y1 - 2, x0 + 10, y1);  fillRect(x0, y1 - 10, x0 + 2, y1);
+    fillRect(x1 - 10, y1 - 2, x1, y1);  fillRect(x1 - 2, y1 - 10, x1, y1);
+  }
+  if (winLine >= 0) {
+    int a = tttLines[winLine][0], b = tttLines[winLine][2];
+    int dx = (tttCellX(b) - tttCellX(a)) / 10, dy = (tttCellY(b) - tttCellY(a)) / 10;  // a bit longer
+    Paint_DrawLine(tttCellX(a) - dx, tttCellY(a) - dy, tttCellX(b) + dx, tttCellY(b) + dy, BLACK, DOT_PIXEL_3X3, LINE_STYLE_SOLID);
+  }
+  snprintf(text, sizeof(text), english ? "Press: next  Hold: place" : "Kurz: weiter  Lang: setzen");
+  Paint_DrawString_EN(100 - strlen(text) * 7 / 2, 188, text, &Font12, WHITE, BLACK);
+}
+
+// 0 = nothing within the timeout, 1 = short press, 2 = held long enough (returns while still held)
+int tttWaitForPress(unsigned long timeoutMs) {
+  while (digitalRead(BUTTON) == 0) delay(10);  // release from before
+  delay(30);
+  unsigned long start = millis();
+  while (digitalRead(BUTTON) != 0) {
+    if (millis() - start > timeoutMs) return 0;
+    delay(10);
+  }
+  unsigned long pressed = millis();
+  while (digitalRead(BUTTON) == 0) {
+    if (millis() - pressed >= TTT_HOLD_MS) return 2;
+    delay(10);
+  }
+  return 1;
+}
+
+bool displayTicTacToe() {
+  Paint_Clear(WHITE);
+  if (comingFromDeepSleep && HWSubRev > 1) {
+    EPD_1IN54_V2_Init_Partial_After_Powerdown();
+    EPD_1IN54_V2_writePrevImage(BlackImage);
+  } else {
+    EPD_1IN54_V2_Init_Partial();
+  }
+  EPD_1IN54_V2_SetPartialFrames(DINO_LUT_FRAMES);
+
+  int wins = 0;
+  int highscore = loadHighscore("tttHigh");
+  bool playerStarts = true;
+  while (true) {  // rounds
+    uint8_t board[9] = {};
+    int turn = playerStarts ? TTT_PLAYER : TTT_CPU;
+    playerStarts = !playerStarts;
+    int cursor = 4, winLine = -1, result = TTT_EMPTY;
+
+    while (result == TTT_EMPTY) {
+      if (turn == TTT_CPU) {
+        delay(400);
+        board[tttCpuMove(board, wins)] = TTT_CPU;
+      } else {
+        cursor = tttNextFree(board, cursor);
+        drawTicTacToe(board, cursor, -1, NULL, wins, highscore);
+        EPD_1IN54_V2_DisplayPartFast(BlackImage, false);
+        int press = tttWaitForPress(60000);
+        if (press == 0) {  // nobody playing anymore
+          EPD_1IN54_V2_SetPartialFrames(15);
+          while (digitalRead(BUTTON) == 0) delay(10);
+          return false;
+        }
+        if (press == 1) {
+          cursor = (cursor + 1) % 9;
+          continue;  // still your turn
+        }
+        board[cursor] = TTT_PLAYER;
+      }
+      result = tttResult(board, &winLine);
+      turn = turn == TTT_PLAYER ? TTT_CPU : TTT_PLAYER;
+    }
+
+    const char* message;
+    if (result == TTT_PLAYER)   message = english ? "You win!" : "Gewonnen!";
+    else if (result == TTT_CPU) message = english ? "Sensor wins" : "Verloren";
+    else                        message = english ? "Draw" : "Unentschieden";
+    if (result == TTT_PLAYER) wins++;
+    drawTicTacToe(board, -1, winLine, message, wins, highscore);
+    EPD_1IN54_V2_DisplayPartFast(BlackImage, false);
+    while (digitalRead(BUTTON) == 0) delay(10);  // release the placing press
+    delay(1500);
+    if (result == TTT_CPU) {
+      EPD_1IN54_V2_SetPartialFrames(15); // stock waveform for a clean game over screen
+      return showGameOver(wins, "tttHigh");
+    }
+  }
 }
 
 void displayCalibrationWarning() {
@@ -1132,6 +2021,18 @@ void displayWiFi(bool useWiFi) {
     else         Paint_DrawString_EN(15, 132, "WLAN: AUS", &Font24, BLACK, WHITE);
   }
   updateDisplay();
+}
+
+/* hwsubrev 3 on USB power: flash below the WiFi symbol while charging */
+void displayChargingState() {
+  const unsigned char chargingIcon[] = {  // flash
+    0XFF,0XFF,0XFF,0XFF,0X7D,0XFF,0X3C,0XFF,0X1C,0X3F,0X0C,0X1F,0X04,0X0F,0X00,0X07,
+    0X80,0X63,0XE0,0X79,0XF8,0X7E,0XFE,0X7F,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF
+  };
+
+  if (HWSubRev < 3 || BatteryMode) return;
+                                                                //xStart,yStart,W_Image,H_Image
+  if (chargeState == CHARGING) Paint_DrawImage(chargingIcon, 40, 87, 16, 16);
 }
 
 void displayWiFiStrengh() {
@@ -1262,12 +2163,8 @@ void displayinfo() {
 
   Paint_DrawString_EN(1, 97, "Battery Voltage:", &Font16, WHITE, BLACK);
   char batteryvolt[12];
-  sprintf(batteryvolt, "%.2f", readBatteryVoltage());
-  strcat(batteryvolt, "V max: ");
+  sprintf(batteryvolt, "%.2fV", readBatteryVoltage());
   Paint_DrawString_EN(1, 113, batteryvolt, &Font16, WHITE, BLACK);
-  sprintf(batteryvolt, "%.2f", maxBatteryVoltage);
-  strcat(batteryvolt, "V");
-  Paint_DrawString_EN(122, 113, batteryvolt, &Font16, WHITE, BLACK);
 
   if (WiFi.status() == WL_CONNECTED) {
     char signalStrength[19] = "SNR:";
