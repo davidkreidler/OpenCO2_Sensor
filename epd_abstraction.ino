@@ -154,10 +154,7 @@ void LEDMenu() {
             preferences.end();
             break;
           case onUSB:
-            LEDonUSB = !LEDonUSB;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("LEDonUSB", LEDonUSB);
-            preferences.end();
+            toggleLEDonUSB();
             break;
           case COLOR:
             useSmoothLEDcolor = !useSmoothLEDcolor;
@@ -217,6 +214,56 @@ void toggleLanguage() {
   preferences.end();
 }
 
+void toggleLEDonUSB() {
+  LEDonUSB = !LEDonUSB;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("LEDonUSB", LEDonUSB);
+  preferences.end();
+}
+
+void setAltitude(uint16_t meters) {
+  altitude = min(meters, (uint16_t)ALTITUDE_MAX);
+  preferences.begin("co2-sensor", false);
+  preferences.putUShort("altitude", altitude);
+  preferences.end();
+  if (BatteryMode) return;  // the sensor sleeps, it gets the value at the next wake up
+  // Sensor accepts configuration only while idle
+  scd4x.stopPeriodicMeasurement();
+  scd4x.setSensorAltitude(altitude);
+  scd4x.startPeriodicMeasurement();
+}
+
+/* Enter the altitude with one button: short press = digit + 1, long press = next digit,
+   after the last digit the value is saved. Without a press for 20 s nothing is changed. */
+void altitudeMenu() {
+  char digits[8];
+  snprintf(digits, sizeof(digits), "%04u", (unsigned)altitude);
+  for (int pos = 0; pos < 4;) {
+    Paint_Clear(WHITE);
+    drawTextCentered(0, english ? "HEIGHT" : "HÖHE", 24);
+    Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
+    int x = 100 - 2 * big.Width;
+    Paint_DrawString_EN(x, 45, digits, &big, WHITE, BLACK);
+    fillRect(x + pos * big.Width + 4, 118, x + (pos + 1) * big.Width - 4, 123);
+    drawTextCentered(135, english ? "m above sea level" : "Meter über NHN", 16);
+    drawTextCentered(168, english ? "Press: digit +1" : "Kurz: Ziffer +1", 12);
+    if (pos < 3) drawTextCentered(184, english ? "Hold: next digit" : "Lang: nächste Stelle", 12);
+    else         drawTextCentered(184, english ? "Hold: save" : "Lang: speichern", 12);
+    updateDisplay();
+
+    int press = tttWaitForPress(20000);
+    if (press == 0) return;
+    if (press == 1) {
+      digits[pos]++;
+      if (digits[pos] > (pos == 0 ? '3' : '9')) digits[pos] = '0';  // up to 3000 m
+    } else {
+      pos++;
+    }
+  }
+  setAltitude(atoi(digits));
+  while (digitalRead(BUTTON) == 0) delay(20);  // still held
+}
+
 void toggleFont() {
   font += 1;
   font %= 2;
@@ -266,6 +313,9 @@ void OptionsMenu() {
             break;
           case FONT:
             toggleFont();
+            break;
+          case ALTITUDE:
+            altitudeMenu();
             break;
           case EXIT_DISPLAY:
             return;
@@ -796,10 +846,57 @@ void history() {
   }
 }
 
+// Draws text with German umlauts (UTF-8). The fonts only have ASCII characters,
+// so an umlaut is its base letter plus two dots. size: 24, 16 or 12, inverted: white on black
+void drawText(int x, int y, const char* text, int size, bool inverted = false) {
+  UWORD background = inverted ? BLACK : WHITE, color = inverted ? WHITE : BLACK;
+  sFONT* f = size == 24 ? &Font24 : size == 16 ? &Font16 : &Font12;
+  int dot = size == 24 ? 3 : 2;
+  for (; *text; text++) {
+    char letter[2] = {*text, 0};
+    int dotsY = -1;
+    if ((uint8_t)*text == 0xC3 && text[1]) {
+      text++;
+      dotsY = size == 24 ? 3 : size == 16 ? 2 : 0;
+      switch ((uint8_t)*text) {
+        case 0xA4: letter[0] = 'a'; break;
+        case 0xB6: letter[0] = 'o'; break;
+        case 0xBC: letter[0] = 'u'; break;
+        case 0x84: letter[0] = 'A'; dotsY = 0; break;
+        case 0x96: letter[0] = 'O'; dotsY = 0; break;
+        case 0x9C: letter[0] = 'U'; dotsY = 0; break;
+        default:   letter[0] = '?'; dotsY = -1;
+      }
+    }
+    Paint_DrawString_EN(x, y, letter, f, background, color);
+    if (dotsY >= 0) {
+      int middle = x + f->Width / 2;
+      Paint_ClearWindows(middle - dot - 1, y + dotsY, middle - 1, y + dotsY + dot, color);
+      Paint_ClearWindows(middle + 2, y + dotsY, middle + 2 + dot, y + dotsY + dot, color);
+    }
+    x += f->Width;
+  }
+}
+
+int textWidth(const char* text, int size) {
+  int letters = 0;
+  for (; *text; text++) if ((*text & 0xC0) != 0x80) letters++;  // UTF-8: don't count following bytes
+  return letters * (size == 24 ? 17 : size == 16 ? 11 : 7);
+}
+
+void drawTextCentered(int y, const char* text, int size) {
+  drawText(100 - textWidth(text, size) / 2, y, text, size);
+}
+
+// Value at the right edge of a menu row
+void drawMenuValue(int option, const char* value) {
+  drawText(197 - textWidth(value, 24), 25*(option+1), value, 24);
+}
+
 void displayMenu(uint8_t selectedOption) {
   const char* menuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(66, 0, "Menu", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "Menu" : "Menü", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_OPTIONS; i++) {
@@ -841,27 +938,28 @@ void displayLEDMenu(uint8_t selectedOption) {
 }
 
 void displayOptionsMenu(uint8_t selectedOption) {
-  const char* OptionsMenuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(40, 0, "DISPLAY", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "SETTINGS" : "EINSTELLUNG", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_DISPLAY_OPTIONS; i++) {
-    if (english) OptionsMenuItem = EnglishOptionsMenuItems[i];
-    else         OptionsMenuItem = GermanOptionsMenuItems[i];
-    Paint_DrawString_EN(5, 25*(i+1), OptionsMenuItem, &Font24, WHITE, BLACK);
+    drawText(5, 25*(i+1), english ? EnglishOptionsMenuItems[i] : GermanOptionsMenuItems[i], 24);
   }
 
-  if (limitMaxBattery  && HWSubRev > 2) Paint_DrawString_EN(200-17*4, 25, "~80%", &Font24, WHITE, BLACK);
-  else Paint_DrawString_EN(200-17*4, 25, "100%", &Font24, WHITE, BLACK);
-
+  drawMenuValue(MAX_BATTERY, (limitMaxBattery && HWSubRev > 2) ? "~80%" : "100%");
+  if (english) drawMenuValue(INVERT, invertDisplay ? "ON" : "OFF");
+  else         drawMenuValue(INVERT, invertDisplay ? "AN" : "AUS");
   // Temperature unit: Font24 has no degree glyph ('*' is an asterisk), so the degree sign is drawn as a circle
-  Paint_DrawString_EN(166 + 17, 25*3, (useFahrenheit? "F":"C"), &Font24, WHITE, BLACK);
+  drawMenuValue(TEMP_UNIT, useFahrenheit ? "F" : "C");
   // two 1 px circles give a 2 px ring (matches the Font24 stroke width)
-  Paint_DrawCircle(166 + 10, 25*3 + 7, 4, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
-  Paint_DrawCircle(166 + 10, 25*3 + 7, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
-  Paint_DrawNum(149, 25*5, (int32_t)(font+1), &Font24, BLACK, WHITE);
-  Paint_DrawString_EN(166, 25*5, "/2", &Font24, WHITE, BLACK);
+  Paint_DrawCircle(173, 25*3 + 7, 4, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+  Paint_DrawCircle(173, 25*3 + 7, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+  drawMenuValue(LANGUAGE, english ? "ENG" : "DEU");
+  char text[8];
+  snprintf(text, sizeof(text), "%u/2", (unsigned)(font + 1));
+  drawMenuValue(FONT, text);
+  snprintf(text, sizeof(text), "%um", (unsigned)altitude);
+  drawMenuValue(ALTITUDE, text);
 
   invertSelected(selectedOption);
   updateDisplay();

@@ -97,6 +97,8 @@ FirmwareMSC MSC_Update;
 RTC_DATA_ATTR bool USB_ACTIVE = false, initDone = false, BatteryMode = false, comingFromDeepSleep = false;
 RTC_DATA_ATTR bool LEDonBattery, LEDonUSB, useSmoothLEDcolor, invertDisplay, useFahrenheit, useWiFi, english, limitMaxBattery;
 RTC_DATA_ATTR uint8_t ledbrightness, HWSubRev, font, skipMeasurement = 10;
+RTC_DATA_ATTR uint16_t altitude = HEIGHT_ABOVE_SEA_LEVEL; // in m, set in the device menu or on the web page (NVS key "altitude")
+#define ALTITUDE_MAX 3000             // SCD4x: 0 .. 3000 m
 RTC_DATA_ATTR float userTempCorrection = 0.0f; // user correction of the displayed temperature in degC (NVS key "userTempCorr")
 #define USER_TEMP_CORR_MAX 10.0f      // allowed user correction: -10.0 .. +10.0 degC
 #define SENSOR_TEMP_OFFSET_MAX 20.0f  // Sensirion SCD4x datasheet 3.7.1: recommended offset 0 .. 20 degC
@@ -455,15 +457,9 @@ String toggleRow(int labelId, String value, const char* action) {
 }
 
 String liveValuesHtml() {
-  // Live values of the settings page, also served alone by /live
-  String unit = tempUnitHtml();
+  // Current temperature on the settings page, also served alone by /live
   float shown = useFahrenheit ? (temperature * 1.8f) + 32.0f : temperature;
-  String h = "<table>\n";
-  h += "<tr><td>" + String(webText(WT_CURRENT_VALUE)) + "</td><td>" + webNumber(String(shown, 1)) + " " + unit + "</td></tr>\n";
-  h += "<tr><td>" + String(webText(WT_USER_CORRECTION)) + "</td><td>" + webNumber(String(tempDeltaToUnit(userTempCorrection), 1)) + " " + unit + "</td></tr>\n";
-  h += "</table>\n";
-  if (fabs(getSoftwareTempCorrection()) > 0.05f) h += "<p style='color:#FF4500'>" + String(webText(WT_SW_WARNING)) + "</p>\n";
-  return h;
+  return webNumber(String(shown, 1)) + tempUnitHtml();
 }
 
 void HandleLive() {
@@ -479,37 +475,43 @@ void HandleSettingsGet() {
   String msg = "<!DOCTYPE html>\n<html lang='" + String(webEnglish ? "en" : "de") + "'>\n<head>\n<meta charset='utf-8'>\n<title>OpenCO2 Settings</title>\n";
   msg += "<meta name='viewport' content='width=device-width, initial-scale=1'>\n";
   msg += "<style>body{font-family:Verdana,Geneva,sans-serif;color:grey;background:black;padding:16px;font-size:12px}";
-  msg += "input{font-size:1.2em;width:7em}button{font-size:1.2em;margin-left:8px;background:#fff;color:#000;border:1px solid #999;border-radius:6px}td{padding:4px 12px 4px 0}a{color:#1E90FF}form.inl{display:inline;margin:0}</style>\n";
+  msg += "input{font-size:1.2em;width:4em;box-sizing:border-box}td button{width:calc(100% - 8px)}button{font-size:1.2em;margin-left:8px;background:#fff;color:#000;border:1px solid #999;border-radius:6px}td{padding:4px 12px 4px 0}a{color:#1E90FF}.box{display:inline-block}.note{width:0;min-width:100%;padding-right:12px;box-sizing:border-box}.msg{position:absolute}</style>\n";
   msg += "</head>\n<body>\n";
 
   // Section 1: device settings (same functions as the device menu "Display")
-  msg += "<h2>" + String(webText(WT_DEVICE_SETTINGS)) + "</h2>\n<table>\n";
+  // .box is as wide as the table, .note takes this width without making it wider
+  msg += "<h2>" + String(webText(WT_DEVICE_SETTINGS)) + "</h2>\n<div class='box'><table>\n";
+  // The charge limit needs hardware revision 3, older ones always charge to 100%
+  if (HWSubRev > 2) msg += toggleRow(WT_BATTERY, limitMaxBattery ? "~80%" : "100%", "battery");
+  else msg += "<tr><td>" + String(webText(WT_BATTERY)) + "</td><td>100%</td></tr>\n";
   msg += toggleRow(WT_TEMP_UNIT, unit, "unit");
   msg += toggleRow(WT_LANGUAGE, String(english ? EnglishWebTexts[WT_LANGUAGE_VALUE] : GermanWebTexts[WT_LANGUAGE_VALUE]), "lang");
   msg += toggleRow(WT_INVERT, String(webText(invertDisplay ? WT_ON : WT_OFF)), "invert");
+  msg += toggleRow(WT_LED, String(webText(LEDonUSB ? WT_ON : WT_OFF)), "led");
   msg += toggleRow(WT_FONT, String(font + 1) + "/2", "font");
-  msg += "</table>\n";
+  // Rows with an input field: the message after saving is shown behind the button
+  String saved = server.arg("saved");
+  String savedMsg = "<td class='msg' style='color:#2e8b57'>" + String(webText(WT_SAVED)) + "</td>";
+  msg += "<tr><td>" + String(webText(WT_ALTITUDE)) + "</td><td><input form='alt' type='number' name='altitude' min='0' max='3000' required value='" + String(altitude) + "'></td>";
+  msg += "<td><form id='alt' method='POST' action='/settings'><button type='submit'>" + String(webText(WT_SAVE)) + "</button></form></td>";
+  if (saved == "alt") msg += savedMsg;
+  msg += "</tr>\n<tr><td>" + String(webText(WT_TITLE)) + " (<span id='live'>" + liveValuesHtml() + "</span>)</td>";
+  msg += "<td><input form='tc' type='number' name='corr' min='-" + String(corrMax, 1) + "' max='" + String(corrMax, 1) + "' step='0.1' required value='" + String(tempDeltaToUnit(userTempCorrection), 1) + "'></td>";
+  msg += "<td><form id='tc' method='POST' action='/settings'><button type='submit'>" + String(webText(WT_SAVE)) + "</button></form></td>";
+  if (saved == "corr") msg += savedMsg;
+  if (server.hasArg("error")) msg += "<td class='msg' style='color:#FF4500'>" + String(webText(WT_INVALID)) + " -" + webNumber(String(corrMax, 1)) + " .. +" + webNumber(String(corrMax, 1)) + "</td>";
+  msg += "</tr>\n</table>\n";
 
-  // Section 2: temperature correction (one extra empty line before the heading)
-  msg += "<br>\n<h2>" + String(webText(WT_TITLE)) + "</h2>\n";
-  msg += "<div id='live'>\n" + liveValuesHtml() + "</div>\n";
-  msg += "<form method='POST' action='/settings'>\n";
-  msg += "<p>" + String(webText(WT_CORR_LABEL)) + " " + unit + " (-" + webNumber(String(corrMax, 1)) + " .. +" + webNumber(String(corrMax, 1)) + ").<br>" + String(webText(WT_CORR_HINT)) + "</p>\n";
-  msg += "<input type='number' name='corr' min='-" + String(corrMax, 1) + "' max='" + String(corrMax, 1) + "' step='0.1' value='" + String(tempDeltaToUnit(userTempCorrection), 1) + "' oninput=\"var m=document.getElementById('saveMsg');if(m)m.style.display='none';\">";
-  msg += "<button type='submit'>" + String(webText(WT_SAVE)) + "</button>";
-  // Result of the last save, shown next to the button
-  if (server.hasArg("saved")) msg += " <span id='saveMsg' style='color:#2e8b57'>" + String(webText(WT_SAVED)) + "</span>";
-  if (server.hasArg("error")) msg += " <span id='saveMsg' style='color:#FF4500'>" + String(webText(WT_INVALID)) + " -" + webNumber(String(corrMax, 1)) + " .. +" + webNumber(String(corrMax, 1)) + " " + unit + "</span>";
-  msg += "\n</form>\n";
+  // Section 2: notes about the temperature correction
+  msg += "<h2>" + String(webText(WT_NOTE)) + "</h2>\n";
+  msg += "<p class='note'>" + String(webText(WT_CORR_LABEL)) + " " + unit + " (-" + webNumber(String(corrMax, 1)) + " .. +" + webNumber(String(corrMax, 1)) + ").<br>" + String(webText(WT_CORR_HINT)) + "<br>\n";
   String jump = webText(WT_JUMP);
   jump.replace("{N}", String(useFahrenheit ? 27 : 15));
-  msg += "<p>" + jump + "</p>\n";
-  msg += "<p>" + String(webText(WT_HUMIDITY)) + "</p>\n";
-  msg += "<p>" + String(webText(WT_BATTERY_NOTE)) + "</p>\n";
+  msg += jump + "<br>\n" + String(webText(WT_HUMIDITY)) + "<br>\n" + String(webText(WT_BATTERY_NOTE)) + "</p></div>\n";
   msg += "<p><a href='/'>" + String(webText(WT_BACK_MAIN)) + "</a></p>\n";
   // Refresh only the live values every 5 s from /live: one request at a time, aborted after 3 s.
   // The WebServer is single-threaded, so the page must not keep it busy; the input field is not touched while typing.
-  msg += "<script>if(location.search){history.replaceState(null,'',location.pathname);}</script>\n";
+  msg += "<script>if(location.search){history.replaceState(null,'',location.pathname);}document.oninput=function(){document.querySelectorAll('.msg').forEach(function(m){m.remove();});};</script>\n";
   msg += "<script>var busy=false;setInterval(function(){if(busy)return;busy=true;var c=new AbortController();";
   msg += "var t=setTimeout(function(){c.abort();},3000);fetch('/live',{signal:c.signal}).then(function(r){if(!r.ok)throw 0;return r.text();})";
   msg += ".then(function(h){document.getElementById('live').innerHTML=h;}).catch(function(){}).then(function(){clearTimeout(t);busy=false;});},5000);</script>\n";
@@ -539,11 +541,23 @@ void HandleSettingsPost() {
   // Device settings toggles (same functions as the device menu)
   if (server.hasArg("action")) {
     String a = server.arg("action");
-    if (a == "unit") toggleTempUnit();
+    if (a == "battery") toggleMaxBattery();
+    else if (a == "unit") toggleTempUnit();
     else if (a == "lang") toggleLanguage();
     else if (a == "invert") toggleInvertDisplay();
     else if (a == "font") toggleFont();
+    else if (a == "led") { toggleLEDonUSB(); setLED(co2); }
     server.sendHeader("Location", "/settings");
+    server.send(303);
+    return;
+  }
+  if (server.hasArg("altitude")) {
+    String m = server.arg("altitude");
+    bool ok = m.length() > 0 && m.length() <= 4;
+    for (unsigned int i = 0; i < m.length(); i++) if (!isDigit(m.charAt(i))) ok = false;
+    ok = ok && m.toInt() <= ALTITUDE_MAX;  // the browser already checks the range
+    if (ok) setAltitude(m.toInt());
+    server.sendHeader("Location", ok ? "/settings?saved=alt" : "/settings");
     server.send(303);
     return;
   }
@@ -577,7 +591,7 @@ void HandleSettingsPost() {
   scd4x.stopPeriodicMeasurement();
   scd4x.setTemperatureOffset(getTempOffset());
   scd4x.startPeriodicMeasurement();
-  server.sendHeader("Location", "/settings?saved=1");
+  server.sendHeader("Location", "/settings?saved=corr");
   server.send(303);
 }
 #endif /* airgradient */
@@ -629,11 +643,13 @@ void initOnce() {
   english = preferences.getBool("english", false);
   userTempCorrection = preferences.getFloat("userTempCorr", 0.0f);
   if (isnan(userTempCorrection) || userTempCorrection < -USER_TEMP_CORR_MAX || userTempCorrection > USER_TEMP_CORR_MAX) userTempCorrection = 0.0f;
+  altitude = preferences.getUShort("altitude", HEIGHT_ABOVE_SEA_LEVEL);
+  if (altitude > ALTITUDE_MAX) altitude = HEIGHT_ABOVE_SEA_LEVEL;
   preferences.end();
 
   scd4x.stopPeriodicMeasurement();  // stop potentially previously started measurement
   scd4x.getSerialNumber(serialNumber);
-  scd4x.setSensorAltitude(HEIGHT_ABOVE_SEA_LEVEL);
+  scd4x.setSensorAltitude(altitude);
   scd4x.setAutomaticSelfCalibrationEnabled(1); // Or use setAutomaticSelfCalibrationTarget if needed
   scd4x.setTemperatureOffset(getTempOffset());
   if (!BatteryMode) scd4x.startPeriodicMeasurement();
@@ -1140,6 +1156,7 @@ void setup() {
     setLED(co2);
 
     scd4x.wakeUp();
+    scd4x.setSensorAltitude(altitude);
     scd4x.setTemperatureOffset(getTempOffset());
     scd4x.startPeriodicMeasurement();
     /* Wait for co2 measurement */
@@ -1192,6 +1209,7 @@ void loop() {
   if (BatteryMode) {
     if (!comingFromDeepSleep) scd4x.stopPeriodicMeasurement();
     scd4x.wakeUp();
+    scd4x.setSensorAltitude(altitude);
     scd4x.setTemperatureOffset(getTempOffset());
 
     /* check if temp/humidity changed */

@@ -74,7 +74,7 @@ Size: 4.9 x 3.8 x 2 cm
 Press the Menu button on the back. Long press (≥1 s) selects, short press cycles to the next item.
 Choose between:
 * `LED` control color, brightness and when the LED should be enabled.
-* `Display` can be inverted. Max battery charge percentage threshold. Also change the Temperature unit, language and font.
+* `Settings`: Max battery charge percentage threshold. Invert the display. Change the temperature unit, language, font and the height above sea level.
 * `Calibrate` put the sensor outside for 3+ minutes (only run this, if calibration is needed).
 * `History` display up to 24h of CO2, temperature and humidity as a graph. Values can also be exported via QR codes containing 1h of CO2 measurements each.
 * `Wi-Fi` enable or disable wireless connections. Setup via connecting to the Network "OpenCO2 Sensor".
