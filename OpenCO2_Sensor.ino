@@ -847,7 +847,7 @@ void updateCharging() {
 }
 void toggleMaxBattery() {
     limitMaxBattery = !limitMaxBattery;
-    preferences.begin("fsensor", false);
+    preferences.begin("co2-sensor", false);  // same namespace as in initOnce(), otherwise the setting is lost after a restart
     preferences.putBool("limitMaxBattery", limitMaxBattery);
     preferences.end();
     updateCharging();
