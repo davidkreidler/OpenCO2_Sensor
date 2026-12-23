@@ -167,10 +167,12 @@ Only releases and `v*` tags created by the repository owner from a commit on `ma
 
 # Dependencies
 
-* [FastLED](https://github.com/FastLED/FastLED)
-* [Sensirion Core](https://github.com/Sensirion/arduino-core)
-* [Sensirion I2C SCD4x Arduino Library](https://github.com/Sensirion/arduino-i2c-scd4x)
-* [WiFiManager](https://github.com/tzapu/WiFiManager)
+Compiles with arduino-esp32 `4.0.0` and these library versions:
+
+* [FastLED](https://github.com/FastLED/FastLED) `3.10.10` (`3.10.3` does not compile with arduino-esp32 4.0.0)
+* [Sensirion Core](https://github.com/Sensirion/arduino-core) `0.7.3`
+* [Sensirion I2C SCD4x Arduino Library](https://github.com/Sensirion/arduino-i2c-scd4x) `1.1.0`
+* [WiFiManager](https://github.com/tzapu/WiFiManager) `2.0.17`
 
 ![alt text](https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/schematic.png)
 
