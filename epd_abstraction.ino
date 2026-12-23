@@ -52,7 +52,10 @@ void clearMenu() {
     //refreshes = 1;
     displayWriteMeasuerments(co2, temperature, humidity);
     if (BatteryMode) displayBattery(calcBatteryPercentage(readBatteryVoltage()));
-    else if (useWiFi) displayWiFiStrengh(); 
+    else {
+      if (useWiFi) displayWiFiStrengh();
+      displayChargingState();
+    }
     updateDisplay();
 }
 
@@ -151,10 +154,7 @@ void LEDMenu() {
             preferences.end();
             break;
           case onUSB:
-            LEDonUSB = !LEDonUSB;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("LEDonUSB", LEDonUSB);
-            preferences.end();
+            toggleLEDonUSB();
             break;
           case COLOR:
             useSmoothLEDcolor = !useSmoothLEDcolor;
@@ -192,6 +192,95 @@ void LEDMenu() {
   }
 }
 
+/* Display settings, shared by the device menu and the web settings page */
+void toggleInvertDisplay() {
+  invertDisplay = !invertDisplay;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("invertDisplay", invertDisplay);
+  preferences.end();
+}
+
+void toggleTempUnit() {
+  useFahrenheit = !useFahrenheit;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("useFahrenheit", useFahrenheit);
+  preferences.end();
+}
+
+void toggleLanguage() {
+  english = !english;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("english", english);
+  preferences.end();
+}
+
+void toggleLEDonUSB() {
+  LEDonUSB = !LEDonUSB;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("LEDonUSB", LEDonUSB);
+  preferences.end();
+}
+
+void setAltitude(uint16_t meters) {
+  altitude = min(meters, (uint16_t)ALTITUDE_MAX);
+  preferences.begin("co2-sensor", false);
+  preferences.putUShort("altitude", altitude);
+  preferences.end();
+  if (BatteryMode) return;  // the sensor sleeps, it gets the value at the next wake up
+  // Sensor accepts configuration only while idle
+  scd4x.stopPeriodicMeasurement();
+  scd4x.setSensorAltitude(altitude);
+  scd4x.startPeriodicMeasurement();
+}
+
+/* Enter the altitude with one button: short press = digit + 1, long press = next digit,
+   after the last digit the value is saved. Without a press for 20 s nothing is changed. */
+void altitudeMenu() {
+  char digits[8];
+  snprintf(digits, sizeof(digits), "%04u", (unsigned)altitude);
+  for (int pos = 0; pos < 4;) {
+    Paint_Clear(WHITE);
+    drawTextCentered(0, english ? "HEIGHT" : "HÖHE", 24);
+    Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
+    int x = 100 - 2 * big.Width;
+    Paint_DrawString_EN(x, 45, digits, &big, WHITE, BLACK);
+    fillRect(x + pos * big.Width + 4, 118, x + (pos + 1) * big.Width - 4, 123);
+    drawTextCentered(135, english ? "m above sea level" : "Meter über NHN", 16);
+    drawTextCentered(168, english ? "Press: digit +1" : "Kurz: Ziffer +1", 12);
+    if (pos < 3) drawTextCentered(184, english ? "Hold: next digit" : "Lang: nächste Stelle", 12);
+    else         drawTextCentered(184, english ? "Hold: save" : "Lang: speichern", 12);
+    updateDisplay();
+
+    int press = tttWaitForPress(20000);
+    if (press == 0) return;
+    if (press == 1) {
+      digits[pos]++;
+      if (digits[pos] > (pos == 0 ? '3' : '9')) digits[pos] = '0';  // up to 3000 m
+    } else {
+      pos++;
+    }
+  }
+  setAltitude(atoi(digits));
+  while (digitalRead(BUTTON) == 0) delay(20);  // still held
+}
+
+void toggleFont() {
+  font += 1;
+  font %= 2;
+  changeFont(font);
+  preferences.begin("co2-sensor", false);
+  preferences.putInt("font", font);
+  preferences.end();
+}
+
+bool webEnglish = false;  // language of the web page being built, set per request by setWebLanguage()
+
+const char* webText(int id) {
+  // Text for the web pages in the language of the current request
+  if (id < 0 || id >= NUM_WEB_TEXTS) return "";
+  return webEnglish ? EnglishWebTexts[id] : GermanWebTexts[id];
+}
+
 void OptionsMenu() {  
   uint8_t selectedOption = 0;
   displayOptionsMenu(selectedOption);
@@ -214,30 +303,19 @@ void OptionsMenu() {
             toggleMaxBattery();
             break;
           case INVERT:
-            invertDisplay = !invertDisplay;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("invertDisplay", invertDisplay);
-            preferences.end();
+            toggleInvertDisplay();
             break;
           case TEMP_UNIT:
-            useFahrenheit = !useFahrenheit;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("useFahrenheit", useFahrenheit);
-            preferences.end(); 
+            toggleTempUnit();
             break;
           case LANGUAGE:
-            english = !english;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("english", english);
-            preferences.end(); 
+            toggleLanguage();
             break;
           case FONT:
-            font += 1;
-            font %= 2;
-            changeFont(font);
-            preferences.begin("co2-sensor", false);
-            preferences.putInt("font", font);
-            preferences.end();
+            toggleFont();
+            break;
+          case ALTITUDE:
+            altitudeMenu();
             break;
           case EXIT_DISPLAY:
             return;
@@ -426,7 +504,7 @@ void displayLowBattery() {
     Paint_DrawString_EN(32, 120, "Charge", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(32, 150, "Battery", &Font24, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(32, 120, "Batterie", &Font24, BLACK, WHITE);
+    Paint_DrawString_EN(66, 120, "Akku", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(32, 150, "aufladen", &Font24, BLACK, WHITE);
   }
 
@@ -620,7 +698,8 @@ void displayCO2HistoryGraph() {
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(WIDTH-11*3, HEIGHT-16, "now", &Font16, WHITE, BLACK);
+  const char* now = english ? "now" : "jetzt";
+  Paint_DrawString_EN(WIDTH - textWidth(now, 16), HEIGHT-16, now, &Font16, WHITE, BLACK);
 
   int privY = getCO2Measurement(0);
   for (int x=1; x<WIDTH; x++) {
@@ -672,7 +751,8 @@ void displayTempHumHistoryGraph() {
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(WIDTH-11*3, HEIGHT-16, "now", &Font16, WHITE, BLACK);
+  const char* now = english ? "now" : "jetzt";
+  Paint_DrawString_EN(WIDTH - textWidth(now, 16), HEIGHT-16, now, &Font16, WHITE, BLACK);
 
   int privYtemp = getTempMeasurement(0);
   int privYhum = getHumMeasurement(0);
@@ -768,10 +848,57 @@ void history() {
   }
 }
 
+// Draws text with German umlauts (UTF-8). The fonts only have ASCII characters,
+// so an umlaut is its base letter plus two dots. size: 24, 16 or 12, inverted: white on black
+void drawText(int x, int y, const char* text, int size, bool inverted = false) {
+  UWORD background = inverted ? BLACK : WHITE, color = inverted ? WHITE : BLACK;
+  sFONT* f = size == 24 ? &Font24 : size == 16 ? &Font16 : &Font12;
+  int dot = size == 24 ? 3 : 2;
+  for (; *text; text++) {
+    char letter[2] = {*text, 0};
+    int dotsY = -1;
+    if ((uint8_t)*text == 0xC3 && text[1]) {
+      text++;
+      dotsY = size == 24 ? 3 : size == 16 ? 2 : 0;
+      switch ((uint8_t)*text) {
+        case 0xA4: letter[0] = 'a'; break;
+        case 0xB6: letter[0] = 'o'; break;
+        case 0xBC: letter[0] = 'u'; break;
+        case 0x84: letter[0] = 'A'; dotsY = 0; break;
+        case 0x96: letter[0] = 'O'; dotsY = 0; break;
+        case 0x9C: letter[0] = 'U'; dotsY = 0; break;
+        default:   letter[0] = '?'; dotsY = -1;
+      }
+    }
+    Paint_DrawString_EN(x, y, letter, f, background, color);
+    if (dotsY >= 0) {
+      int middle = x + f->Width / 2;
+      Paint_ClearWindows(middle - dot - 1, y + dotsY, middle - 1, y + dotsY + dot, color);
+      Paint_ClearWindows(middle + 2, y + dotsY, middle + 2 + dot, y + dotsY + dot, color);
+    }
+    x += f->Width;
+  }
+}
+
+int textWidth(const char* text, int size) {
+  int letters = 0;
+  for (; *text; text++) if ((*text & 0xC0) != 0x80) letters++;  // UTF-8: don't count following bytes
+  return letters * (size == 24 ? 17 : size == 16 ? 11 : 7);
+}
+
+void drawTextCentered(int y, const char* text, int size) {
+  drawText(100 - textWidth(text, size) / 2, y, text, size);
+}
+
+// Value at the right edge of a menu row
+void drawMenuValue(int option, const char* value) {
+  drawText(197 - textWidth(value, 24), 25*(option+1), value, 24);
+}
+
 void displayMenu(uint8_t selectedOption) {
   const char* menuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(66, 0, "Menu", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "Menu" : "Menü", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_OPTIONS; i++) {
@@ -813,23 +940,28 @@ void displayLEDMenu(uint8_t selectedOption) {
 }
 
 void displayOptionsMenu(uint8_t selectedOption) {
-  const char* OptionsMenuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(40, 0, "DISPLAY", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "SETTINGS" : "EINSTELLUNG", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_DISPLAY_OPTIONS; i++) {
-    if (english) OptionsMenuItem = EnglishOptionsMenuItems[i];
-    else         OptionsMenuItem = GermanOptionsMenuItems[i];
-    Paint_DrawString_EN(5, 25*(i+1), OptionsMenuItem, &Font24, WHITE, BLACK);
+    drawText(5, 25*(i+1), english ? EnglishOptionsMenuItems[i] : GermanOptionsMenuItems[i], 24);
   }
 
-  if (limitMaxBattery  && HWSubRev > 2) Paint_DrawString_EN(200-17*4, 25, "~80%", &Font24, WHITE, BLACK);
-  else Paint_DrawString_EN(200-17*4, 25, "100%", &Font24, WHITE, BLACK);
-
-  Paint_DrawString_EN(166, 25*3, (useFahrenheit? "*F":"*C"), &Font24, WHITE, BLACK);
-  Paint_DrawNum(149, 25*5, (int32_t)(font+1), &Font24, BLACK, WHITE);
-  Paint_DrawString_EN(166, 25*5, "/2", &Font24, WHITE, BLACK);
+  drawMenuValue(MAX_BATTERY, (limitMaxBattery && HWSubRev > 2) ? "~80%" : "100%");
+  if (english) drawMenuValue(INVERT, invertDisplay ? "ON" : "OFF");
+  else         drawMenuValue(INVERT, invertDisplay ? "AN" : "AUS");
+  // Temperature unit: Font24 has no degree glyph ('*' is an asterisk), so the degree sign is drawn as a circle
+  drawMenuValue(TEMP_UNIT, useFahrenheit ? "F" : "C");
+  // two 1 px circles give a 2 px ring (matches the Font24 stroke width)
+  Paint_DrawCircle(173, 25*3 + 7, 4, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+  Paint_DrawCircle(173, 25*3 + 7, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+  drawMenuValue(LANGUAGE, english ? "ENG" : "DEU");
+  char text[8];
+  snprintf(text, sizeof(text), "%u/2", (unsigned)(font + 1));
+  drawMenuValue(FONT, text);
+  snprintf(text, sizeof(text), "%um", (unsigned)altitude);
+  drawMenuValue(ALTITUDE, text);
 
   invertSelected(selectedOption);
   updateDisplay();
@@ -838,7 +970,7 @@ void displayOptionsMenu(uint8_t selectedOption) {
 void displayFUNMenu(uint8_t selectedOption) {
   const char* FUNmenuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(75, 0, "FUN", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "FUN" : "SPASS", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_FUN_OPTIONS; i++) {
@@ -853,9 +985,11 @@ void displayFUNMenu(uint8_t selectedOption) {
 
 void invertSelected(uint8_t selectedOption) {
 #ifdef EINK_1IN54V2
+  // exact rows: the text starts at y = 25*(selectedOption+1), the bar 1 px above it
+  int top = 25*(selectedOption+1) - 1;
   for (int x = 0; x < 200; x++) {
-    for (int y = 25*(selectedOption+1)/8; y < 25*(selectedOption+2)/8; y++) {
-      BlackImage[y+x*25] = ~BlackImage[y+x*25];
+    for (int y = top; y < top + 25; y++) {
+      BlackImage[y/8+x*25] ^= 0x80 >> (y%8);
     }
   }
 #endif /* EINK_1IN54V2 */
@@ -1328,8 +1462,11 @@ void gameButtonISR() {
 }
 
 void startGameButton() {
-  gamePressHead = gamePressTail = 0;
-  gameLastPress = gameLastRelease = micros();
+  gamePressHead = 0;
+  gamePressTail = 0;
+  unsigned long now = micros();
+  gameLastPress = now;
+  gameLastRelease = now;
   attachInterrupt(digitalPinToInterrupt(BUTTON), gameButtonISR, CHANGE);
 }
 
@@ -1870,6 +2007,15 @@ bool displayTicTacToe() {
   }
 }
 
+// 12 letters are 4 px too wide for the display, so they are set 1 px closer
+void drawKalibrierung() {
+  const char* text = "Kalibrierung";
+  for (int i = 0; text[i]; i++) {
+    char letter[2] = {text[i], 0};
+    Paint_DrawString_EN(4 + 16*i, 128, letter, &Font24, BLACK, WHITE);
+  }
+}
+
 void displayCalibrationWarning() {
   Paint_Clear(BLACK);
 
@@ -1888,9 +2034,9 @@ void displayCalibrationWarning() {
     Paint_DrawString_EN(1, 168, "for 3+ minutes. Or", &Font16, BLACK, WHITE);
     Paint_DrawString_EN(1, 184, "hold knob to stop", &Font16, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(6, 128, "Kalibration", &Font24, BLACK, WHITE);
-    Paint_DrawString_EN(1, 152, "Sensor fur 3+ min.", &Font16, BLACK, WHITE);
-    Paint_DrawString_EN(1, 168, "nach drausen legen", &Font16, BLACK, WHITE);
+    drawKalibrierung();
+    drawText(1, 152, "Sensor für 3+ min.", 16, true);
+    Paint_DrawString_EN(1, 168, "draussen hinlegen", &Font16, BLACK, WHITE);
     Paint_DrawString_EN(1, 184, "Knopf = abbrechen", &Font16, BLACK, WHITE);
   }
 
@@ -1913,8 +2059,8 @@ void DisplayCalibrationFail() {
     Paint_DrawString_EN(6, 128, "Calibration", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(6, 152, "FAILED", &Font24, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(6, 128, "Kalibration", &Font24, BLACK, WHITE);
-    Paint_DrawString_EN(6, 152, "FEHLGESCHLAGEN", &Font24, BLACK, WHITE);
+    drawKalibrierung();
+    Paint_DrawString_EN(6, 152, "MISSLUNGEN", &Font24, BLACK, WHITE);
   }
 
   updateDisplay();
@@ -1924,13 +2070,14 @@ void DisplayCalibrationResult(int correction) {
   Paint_Clear(BLACK);
 
   Paint_DrawString_EN(74, 100, "OK!", &Font24, BLACK, WHITE);
-  Paint_DrawString_EN(6, 152, "correction:", &Font24, BLACK, WHITE);
+  const char* title = english ? "correction:" : "Korrektur:";
+  drawText(100 - textWidth(title, 24) / 2, 152, title, 24, true);
 
   char acorrection[16];
   if (correction < 0) {
          snprintf(acorrection, sizeof(acorrection), "-%d ppm", -correction);
   } else snprintf(acorrection, sizeof(acorrection),  "%d ppm",  correction);
-  Paint_DrawString_EN(0, 176, acorrection, &Font24, BLACK, WHITE);
+  drawText(100 - textWidth(acorrection, 24) / 2, 176, acorrection, 24, true);
 
   updateDisplay();
 }
@@ -1989,6 +2136,18 @@ void displayWiFi(bool useWiFi) {
     else         Paint_DrawString_EN(15, 132, "WLAN: AUS", &Font24, BLACK, WHITE);
   }
   updateDisplay();
+}
+
+/* hwsubrev 3 on USB power: flash below the WiFi symbol while charging */
+void displayChargingState() {
+  const unsigned char chargingIcon[] = {  // flash
+    0XFF,0XFF,0XFF,0XFF,0X7D,0XFF,0X3C,0XFF,0X1C,0X3F,0X0C,0X1F,0X04,0X0F,0X00,0X07,
+    0X80,0X63,0XE0,0X79,0XF8,0X7E,0XFE,0X7F,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF
+  };
+
+  if (HWSubRev < 3 || BatteryMode) return;
+                                                                //xStart,yStart,W_Image,H_Image
+  if (chargeState == CHARGING) Paint_DrawImage(chargingIcon, 40, 87, 16, 16);
 }
 
 void displayWiFiStrengh() {
@@ -2084,7 +2243,7 @@ void displayinfo() {
   extern uint64_t serialNumber;
   Paint_Clear(WHITE);
 
-  Paint_DrawString_EN(0, 1, "MAC Address:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(0, 1, english ? "MAC Address:" : "MAC-Adresse:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(0, 17, WiFi.macAddress().c_str(), &Font16, WHITE, BLACK);
 
   char serial[19] = "SCD4x:";
@@ -2097,9 +2256,12 @@ void displayinfo() {
 
   char average_temp[40];
   sprintf(average_temp, "%.1f", sumTemp/10);
-  strcat(average_temp, "*C");
   Paint_DrawString_EN(1, 49, "ESP32:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(67, 49, average_temp, &Font16, WHITE, BLACK);
+  // Unit: Font16 has no degree glyph ('*' is an asterisk), so the degree sign is drawn as a circle
+  int unitX = 67 + 11 * strlen(average_temp);
+  Paint_DrawString_EN(unitX + 9, 49, "C", &Font16, WHITE, BLACK);
+  Paint_DrawCircle(unitX + 5, 49 + 4, 2, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
 
   int uptime_m = esp_timer_get_time() / 1000000 / 60;
   int uptime_h = uptime_m / 60;
@@ -2107,24 +2269,21 @@ void displayinfo() {
   uptime_h %= 24;
   uptime_m %= 60;
   char uptime[40];
-  sprintf(uptime, "%dD %d:%02d", uptime_d, uptime_h , uptime_m);
-  Paint_DrawString_EN(1, 65, "Up-time:", &Font16, WHITE, BLACK);
+  sprintf(uptime, english ? "%dD %d:%02d" : "%dT %d:%02d", uptime_d, uptime_h , uptime_m);
+  Paint_DrawString_EN(1, 65, english ? "Up-time:" : "Betrieb:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(89, 65, uptime, &Font16, WHITE, BLACK);
 
   Paint_DrawString_EN(1, 81, "Version:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(89, 81, VERSION, &Font16, WHITE, BLACK);
 
-  Paint_DrawString_EN(1, 97, "Battery Voltage:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(1, 97, english ? "Battery Voltage:" : "Akkuspannung:", &Font16, WHITE, BLACK);
   char batteryvolt[12];
-  sprintf(batteryvolt, "%.2f", readBatteryVoltage());
-  strcat(batteryvolt, "V max: ");
+  sprintf(batteryvolt, "%.2fV", readBatteryVoltage());
   Paint_DrawString_EN(1, 113, batteryvolt, &Font16, WHITE, BLACK);
-  sprintf(batteryvolt, "%.2f", maxBatteryVoltage);
-  strcat(batteryvolt, "V");
-  Paint_DrawString_EN(122, 113, batteryvolt, &Font16, WHITE, BLACK);
 
   if (WiFi.status() == WL_CONNECTED) {
-    char signalStrength[19] = "SNR:";
+    char signalStrength[19];
+    strcpy(signalStrength, english ? "SNR:" : "Signal:");
     char buffer[5];
     sprintf(buffer, "%d", WiFi.RSSI());
     strcat(signalStrength, buffer);
@@ -2135,8 +2294,8 @@ void displayinfo() {
     Paint_DrawString_EN(1, 184, ip.c_str(), &Font16, WHITE, BLACK);
   }
 
-  Paint_DrawString_EN(1, 129, "USB_ACTIVE:", &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(122, 129, USB_ACTIVE? "yes":"no", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(1, 129, english ? "USB_ACTIVE:" : "USB aktiv:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(122, 129, english ? (USB_ACTIVE ? "yes" : "no") : (USB_ACTIVE ? "ja" : "nein"), &Font16, WHITE, BLACK);
 
   // only needed for debugging. This interrupts the SCD40
   /*float tOffset;

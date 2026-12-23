@@ -10,7 +10,7 @@
    - WiFiManager: https://github.com/tzapu/WiFiManager
    - ArduinoMqttClient (if MQTT is defined)
 */
-#define VERSION "v7.0"
+#define VERSION "v7.1"
 
 #define HEIGHT_ABOVE_SEA_LEVEL 50             // Berlin
 #define TZ_DATA "CET-1CEST,M3.5.0,M10.5.0/3"  // Europe/Berlin time zone from https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv
@@ -97,7 +97,11 @@ FirmwareMSC MSC_Update;
 RTC_DATA_ATTR bool USB_ACTIVE = false, initDone = false, BatteryMode = false, comingFromDeepSleep = false;
 RTC_DATA_ATTR bool LEDonBattery, LEDonUSB, useSmoothLEDcolor, invertDisplay, useFahrenheit, useWiFi, english, limitMaxBattery;
 RTC_DATA_ATTR uint8_t ledbrightness, HWSubRev, font, skipMeasurement = 10;
-RTC_DATA_ATTR float maxBatteryVoltage;
+RTC_DATA_ATTR uint16_t altitude = HEIGHT_ABOVE_SEA_LEVEL; // in m, set in the device menu or on the web page (NVS key "altitude")
+#define ALTITUDE_MAX 3000             // SCD4x: 0 .. 3000 m
+RTC_DATA_ATTR float userTempCorrection = 0.0f; // user correction of the displayed temperature in degC (NVS key "userTempCorr")
+#define USER_TEMP_CORR_MAX 10.0f      // allowed user correction: -10.0 .. +10.0 degC
+#define SENSOR_TEMP_OFFSET_MAX 20.0f  // Sensirion SCD4x datasheet 3.7.1: recommended offset 0 .. 20 degC
 
 /* TEST_MODE */
 RTC_DATA_ATTR bool TEST_MODE;
@@ -183,46 +187,78 @@ String getHexColors(uint16_t co2) {
   return String(hexString);
 }
 
+void setWebLanguage() {
+  // Page language: the first language of the browser's Accept-Language header that the sensor
+  // offers (de / en) wins. Without such an entry the language selected on the device is used.
+  webEnglish = english;
+  String al = server.header("Accept-Language");
+  al.toLowerCase();
+  int pos = 0;
+  while (pos < (int)al.length()) {
+    int end = al.indexOf(',', pos);
+    if (end < 0) end = al.length();
+    String tag = al.substring(pos, end);
+    tag.trim();
+    if (tag.startsWith("de")) { webEnglish = false; return; }
+    if (tag.startsWith("en")) { webEnglish = true; return; }
+    pos = end + 1;
+  }
+}
+
+String webNumber(String number) {
+  // Decimal separator of numbers shown as text on the web pages: point on English pages, comma on German pages.
+  // Not for values inside JavaScript data or HTML attributes, those always need the point.
+  if (!webEnglish) number.replace('.', ',');
+  return number;
+}
+
 void HandleRootClient() {
+  setWebLanguage();
   server.setContentLength(CONTENT_LENGTH_UNKNOWN);
   server.send(200, "text/html", "");
 
-  String message = "<!DOCTYPE html>\n <html>\n";
+  String message = "<!DOCTYPE html>\n <html lang='" + String(webEnglish ? "en" : "de") + "'>\n";
   message += "<head>\n <title>OpenCO2 Sensor</title>\n <link rel='icon' href='/favicon.ico' type='image/png' />\n <meta http-equiv='refresh' content='300'>\n";
-  message += "<style> .container { display: flex; gap: 15px; } .rounded-box { font-family: Verdana, Geneva, sans-serif; width: 400px; height: 300px; border-radius: 25px; position: relative; display: flex; flex-direction: column; justify-content: center; font-size: 4em; border: 4px solid grey; } .descr-text { position: absolute; top: 10px; left: 10px; font-size: 0.5em; } .center-text { font-size: 1.5em; text-align: center; } .unit-text { font-size: 0.5em; } </style>";
+  message += "<style> body { font-family: 'Open Sans', verdana, arial, sans-serif; } .fw, .fw button { font: 12px 'Open Sans', verdana, arial, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } .fw button { -webkit-appearance: none; appearance: none; font: inherit; background: #fff; color: #000; border: 1px solid #999; border-radius: 6px; padding: 1px 6px; } .mb { display: none; } @media (pointer: coarse) { .mb { display: inline; } } .container { display: flex; gap: 15px; } .rounded-box { font-family: Verdana, Geneva, sans-serif; width: 400px; height: 300px; border-radius: 25px; position: relative; display: flex; flex-direction: column; justify-content: center; font-size: 4em; border: 4px solid grey; } .descr-text { position: absolute; top: 10px; left: 10px; font-size: 0.5em; } .center-text { font-size: 1.5em; text-align: center; } .unit-text { font-size: 0.5em; } </style>";
   message += "</head>\n";
 
   message += "<script src='https://cdn.plot.ly/plotly-3.0.1.min.js' charset='utf-8'></script>\n";
+  if (!webEnglish) message += "<script src='https://cdn.plot.ly/plotly-locale-de-latest.js' charset='utf-8'></script>\n";  // German texts of the charts
   message += "<body style='color: grey; background: black;'>\n";
 
   message += "<div class='container'><div class='rounded-box' style='background-color:#" + getHexColors(co2) + "; color:'grey';'><div class='descr-text'>CO2</div><div class='center-text'><b>" + String(co2) + "</b><div class='unit-text'>ppm</div></div></div>\n";
   char tempString[6];
   if (useFahrenheit) sprintf(tempString, "%.1f",(temperature * 1.8f) + 32.0f);  // convert to °F
   else               sprintf(tempString, "%.1f", temperature);
-  message += "<div class='rounded-box'><div class='descr-text'>Temperature</div><div class='center-text'><b>" + String(tempString) + "</b><div class='unit-text'>";
-  message += String(useFahrenheit? "*F": "*C") + "</div></div></div>\n";
-  message += "<div class='rounded-box'><div class='descr-text'>Humidity</div><div class='center-text'><b>" + String((int)humidity) + "</b><div class='unit-text'>%</div></div></div></div>\n";
+  message += "<a href='/settings' style='color:inherit;text-decoration:none;display:contents' title='" + String(webText(WT_TILE_TOOLTIP)) + "'><div class='rounded-box'><div class='descr-text'>" + String(webText(WT_MAIN_TEMPERATURE)) + "</div><div class='center-text'><b>" + webNumber(String(tempString)) + "</b><div class='unit-text'>";
+  message += String(useFahrenheit? "&deg;F": "&deg;C") + "</div></div></div></a>\n";
+  message += "<div class='rounded-box'><div class='descr-text'>" + String(webText(WT_MAIN_HUMIDITY)) + "</div><div class='center-text'><b>" + String((int)humidity) + "</b><div class='unit-text'>%</div></div></div></div>\n";
   message += "<div id='CO2Plot' style='width:100%;max-width:1400px'></div>\n";
   message += "<div id='TempHumPlot' style='width:100%;max-width:1400px'></div>\n";
 
-  message += "<a target='_blank' rel='noopener noreferrer' href='https://github.com/davidkreidler/OpenCO2_Sensor/releases'>Installed Version: ";
+  message += "<div class='fw'><a target='_blank' rel='noopener noreferrer' href='https://github.com/davidkreidler/OpenCO2_Sensor/releases'>" + String(webText(WT_MAIN_VERSION)) + " ";
   message += VERSION;
   message += "</a>\n";
-  message += " <button onclick='checkUpdate()'>Check for firmware update</button> <span id='update'></span>";
-  message += " <label>or install signed firmware from file (FIRMWARE_SIGNED.BIN): <input type='file' accept='.bin' onchange='upload(this.files[0], this.files[0].name)'></label>\n";
+  message += " <button onclick='checkUpdate()'>" + String(webText(WT_OTA_CHECK)) + "</button> <span id='update'></span>";
+  String fileText = webText(WT_OTA_FILE);
+  int sp = fileText.indexOf(' ');  // touch devices: line break after the first word ("or" / "oder")
+  message += " " + fileText.substring(0, sp) + "<br class='mb'> " + fileText.substring(sp + 1);
+  // Own button instead of the browser's file control, so its label follows the device language (hidden input + click(), see MDN "Using files from web applications")
+  message += " <input type='file' id='fwfile' accept='.bin' style='display:none' onchange='upload(this.files[0], this.files[0].name)'>";
+  message += "<button type='button' onclick=\"document.getElementById('fwfile').click()\">" + String(webText(WT_OTA_CHOOSE)) + "</button></div>\n";
   message += "<script>let e = document.getElementById('update'), latest;\n";
   message += "function versionNumber(s) { let m = /^v(\\d+)\\.(\\d+)$/.exec(s.trim()); return m ? m[1] * 1000 + +m[2] : 0; }\n";
-  message += "function checkUpdate() { e.innerHTML = 'Checking GitHub for a new release...';\n";
+  message += "function checkUpdate() { e.innerHTML = '" + String(webText(WT_OTA_CHECKING)) + "';\n";
   message += " fetch('" OTA_VERSION_URL "', { cache: 'no-store' }).then(r => r.text()).then(t => { latest = t.trim();\n";
-  message += "  if (versionNumber(latest) > versionNumber('" VERSION "')) e.innerHTML = \"<button onclick='install()'>Download and install \" + latest + \"</button>\";\n";
-  message += "  else e.innerHTML = versionNumber(latest) ? 'Firmware is up to date' : 'Could not check for updates';\n";
-  message += " }).catch(() => e.innerHTML = 'Could not check for updates'); }\n";
-  message += "function install() { e.innerHTML = 'Downloading ' + latest + '...';\n";
+  message += "  if (versionNumber(latest) > versionNumber('" VERSION "')) e.innerHTML = \"<button onclick='install()'>" + String(webText(WT_OTA_INSTALL)) + " \" + latest + \"</button>\";\n";
+  message += "  else e.innerHTML = versionNumber(latest) ? '" + String(webText(WT_OTA_UPTODATE)) + "' : '" + String(webText(WT_OTA_NOCHECK)) + "';\n";
+  message += " }).catch(() => e.innerHTML = '" + String(webText(WT_OTA_NOCHECK)) + "'); }\n";
+  message += "function install() { e.innerHTML = '" + String(webText(WT_OTA_DOWNLOADING)) + " ' + latest + '...';\n";
   message += " fetch('" OTA_FIRMWARE_URL "', { cache: 'no-store' }).then(r => { if (!r.ok) throw 'download failed (HTTP ' + r.status + ')'; return r.blob(); })\n";
-  message += " .then(b => upload(b, latest)).catch(err => e.innerHTML = 'Update failed: ' + err); }\n";
-  message += "function upload(b, name) { e.innerHTML = 'Installing ' + name + ', do not unplug the sensor (about 1 minute)...'; let f = new FormData(); f.append('firmware', b, 'FIRMWARE.BIN');\n";
+  message += " .then(b => upload(b, latest)).catch(err => e.innerHTML = '" + String(webText(WT_OTA_FAILED)) + " ' + err); }\n";
+  message += "function upload(b, name) { e.innerHTML = '" + String(webText(WT_OTA_INSTALLING)) + " ' + name + '" + String(webText(WT_OTA_NOUNPLUG)) + "'; let f = new FormData(); f.append('firmware', b, 'FIRMWARE.BIN');\n";
   message += " fetch('/update?size=' + b.size, { method: 'POST', body: f }).then(r => r.text()).then(t => { e.innerHTML = t; if (t.startsWith('Done')) setTimeout(() => location.reload(), 30000); })\n";
-  message += " .catch(err => e.innerHTML = 'Update failed: ' + err); }</script>\n";
+  message += " .catch(err => e.innerHTML = '" + String(webText(WT_OTA_FAILED)) + " ' + err); }</script>\n";
   message += "<script>\n";
 
   char time[20];
@@ -261,8 +297,8 @@ void HandleRootClient() {
 
   message = "];\n";
   message += "const data = [{x:times, y:yValues, mode:'lines', fill: 'tonexty', fillcolor: 'rgba(0, 100, 00, 0.3)', line: {color: '#006400'}}];\n";
-  message += "const layout = {yaxis: {range: [Math.min(...data[0].y), Math.max(...data[0].y) * 1.05], title: {text: 'CO2 (ppm)', font: { color: '#006400',size: 20}}}, title: {text: 'History', font: { color: '#808080', size: 40}}, plot_bgcolor:'black', paper_bgcolor:'black'};\n";
-  message += "Plotly.newPlot('CO2Plot', data, layout);\n";
+  message += "const layout = {yaxis: {range: [Math.min(...data[0].y), Math.max(...data[0].y) * 1.05], title: {text: 'CO2 (ppm)', font: { color: '#006400',size: 20}}}, title: {text: '" + String(webText(WT_MAIN_HISTORY)) + "', font: { color: '#808080', size: 40}}, plot_bgcolor:'black', paper_bgcolor:'black'};\n";
+  message += "Plotly.newPlot('CO2Plot', data, layout" + String(webEnglish ? "" : ", {locale: 'de'}") + ");\n";
   server.sendContent(message);
 
   Buffer = "const y1Values = [";
@@ -293,9 +329,9 @@ void HandleRootClient() {
   message = "];\nconst numPoints2 = " + String(index) + ";\n";
   message += "let times2 = generateValues(startTime, endTime, numPoints2).map(time => new Date(time));\n";
   message += "const data2 = [{x: times2, y: y1Values, name: 'Temperature', line: { color: '#FF4500' }, mode:'lines'}, {x: times2, y: y2Values, name: 'Humidity', line: { color: '#1E90FF' }, yaxis: 'y2', mode:'lines'}];\n";
-  message += "const layout2 = { showlegend: false, yaxis: {title: {text: 'Temperature (*" + String(useFahrenheit? "F" : "C");
-  message += ")', font: { color: '#FF4500',size: 20}}}, yaxis2: {title: {text: 'Humidity (%)', font: { color: '#1E90FF',size: 20}}, overlaying: 'y', side: 'right'}, plot_bgcolor:'black', paper_bgcolor:'black'};\n";
-  message += "Plotly.newPlot('TempHumPlot', data2, layout2);\n";
+  message += "const layout2 = { showlegend: false, yaxis: {title: {text: '" + String(webText(WT_MAIN_TEMPERATURE)) + " (\\u00B0" + String(useFahrenheit? "F" : "C");
+  message += ")', font: { color: '#FF4500',size: 20}}}, yaxis2: {title: {text: '" + String(webText(WT_MAIN_HUMIDITY)) + " (%)', font: { color: '#1E90FF',size: 20}}, overlaying: 'y', side: 'right'}, plot_bgcolor:'black', paper_bgcolor:'black'};\n";
+  message += "Plotly.newPlot('TempHumPlot', data2, layout2" + String(webEnglish ? "" : ", {locale: 'de'}") + ");\n";
 
   message += "</script>\n</body>\n</html>\n";
   server.sendContent(message);
@@ -370,7 +406,8 @@ void loadCredentials() {
 }
 #endif /* MQTT */
 
-float getTempOffset() {
+float getBaseTempOffset() {
+  // Built-in offsets from upstream v6.3 (compensate self-heating of the device)
   if (!BatteryMode) {
     if (useWiFi) return 12.2;
     return 4.4;
@@ -378,6 +415,187 @@ float getTempOffset() {
     return 0.0; // was with periodic measurment 0.8
   }
 }
+
+float getDesiredTempOffset() {
+  // Sensor rule (datasheet eq. 1): output = raw - offset.
+  // A negative user correction lowers the displayed value -> larger offset.
+  return getBaseTempOffset() - userTempCorrection;
+}
+
+float getTempOffset() {
+  // Offset sent to the SCD4x. The library casts to uint16_t without checks,
+  // so the value must be clamped to the valid/recommended range 0 .. 20 degC.
+  float offset = getDesiredTempOffset();
+  if (offset < 0.0f) offset = 0.0f;
+  if (offset > SENSOR_TEMP_OFFSET_MAX) offset = SENSOR_TEMP_OFFSET_MAX;
+  return offset;
+}
+
+float getSoftwareTempCorrection() {
+  // Part of the user correction the sensor cannot apply (outside 0 .. 20 degC).
+  // Added to the temperature after readout; humidity is not compensated for this part.
+  return getTempOffset() - getDesiredTempOffset();
+}
+
+#ifdef airgradient
+// Temperature differences (offsets, corrections) in the unit selected on the device.
+// A difference converts with factor 1.8 only (no +32).
+float tempDeltaToUnit(float degC) {
+  return useFahrenheit ? degC * 1.8f : degC;
+}
+
+String tempUnitHtml() {
+  return useFahrenheit ? String("&deg;F") : String("&deg;C");
+}
+
+String toggleRow(int labelId, String value, const char* action) {
+  // One row of the device settings table with a toggle button
+  String r = "<tr><td>" + String(webText(labelId)) + "</td><td>" + value + "</td><td>";
+  r += "<form method='POST' action='/settings'><input type='hidden' name='action' value='" + String(action) + "'>";
+  r += "<button type='submit'>" + String(webText(WT_TOGGLE)) + "</button></form></td></tr>\n";
+  return r;
+}
+
+String liveValuesHtml() {
+  // Current temperature on the settings page, also served alone by /live
+  float shown = useFahrenheit ? (temperature * 1.8f) + 32.0f : temperature;
+  return webNumber(String(shown, 1)) + tempUnitHtml();
+}
+
+void HandleLive() {
+  setWebLanguage();
+  server.send(200, "text/html; charset=utf-8", liveValuesHtml());
+}
+
+void HandleSettingsGet() {
+  setWebLanguage();
+  // Settings page in the language and temperature unit selected on the device
+  String unit = tempUnitHtml();
+  float corrMax = tempDeltaToUnit(USER_TEMP_CORR_MAX);
+  String msg = "<!DOCTYPE html>\n<html lang='" + String(webEnglish ? "en" : "de") + "'>\n<head>\n<meta charset='utf-8'>\n<title>OpenCO2 Settings</title>\n";
+  msg += "<meta name='viewport' content='width=device-width, initial-scale=1'>\n";
+  msg += "<style>body{font-family:Verdana,Geneva,sans-serif;color:grey;background:black;padding:16px;font-size:12px}";
+  msg += "input{font-size:1.2em;width:4em;box-sizing:border-box}td button{width:calc(100% - 8px)}button{font-size:1.2em;margin-left:8px;background:#fff;color:#000;border:1px solid #999;border-radius:6px}td{padding:4px 12px 4px 0}a{color:#1E90FF}.box{display:inline-block}.note{width:0;min-width:100%;padding-right:12px;box-sizing:border-box}.msg{position:absolute}</style>\n";
+  msg += "</head>\n<body>\n";
+
+  // Section 1: device settings (same functions as the device menu "Display")
+  // .box is as wide as the table, .note takes this width without making it wider
+  msg += "<h2>" + String(webText(WT_DEVICE_SETTINGS)) + "</h2>\n<div class='box'><table>\n";
+  // The charge limit needs hardware revision 3, older ones always charge to 100%
+  if (HWSubRev > 2) msg += toggleRow(WT_BATTERY, limitMaxBattery ? "~80%" : "100%", "battery");
+  else msg += "<tr><td>" + String(webText(WT_BATTERY)) + "</td><td>100%</td></tr>\n";
+  msg += toggleRow(WT_TEMP_UNIT, unit, "unit");
+  msg += toggleRow(WT_LANGUAGE, String(english ? EnglishWebTexts[WT_LANGUAGE_VALUE] : GermanWebTexts[WT_LANGUAGE_VALUE]), "lang");
+  msg += toggleRow(WT_INVERT, String(webText(invertDisplay ? WT_ON : WT_OFF)), "invert");
+  msg += toggleRow(WT_LED, String(webText(LEDonUSB ? WT_ON : WT_OFF)), "led");
+  msg += toggleRow(WT_FONT, String(font + 1) + "/2", "font");
+  // Rows with an input field: the message after saving is shown behind the button
+  String saved = server.arg("saved");
+  String savedMsg = "<td class='msg' style='color:#2e8b57'>" + String(webText(WT_SAVED)) + "</td>";
+  msg += "<tr><td>" + String(webText(WT_ALTITUDE)) + "</td><td><input form='alt' type='number' name='altitude' min='0' max='3000' required value='" + String(altitude) + "'></td>";
+  msg += "<td><form id='alt' method='POST' action='/settings'><button type='submit'>" + String(webText(WT_SAVE)) + "</button></form></td>";
+  if (saved == "alt") msg += savedMsg;
+  msg += "</tr>\n<tr><td>" + String(webText(WT_TITLE)) + " (<span id='live'>" + liveValuesHtml() + "</span>)</td>";
+  msg += "<td><input form='tc' type='number' name='corr' min='-" + String(corrMax, 1) + "' max='" + String(corrMax, 1) + "' step='0.1' required value='" + String(tempDeltaToUnit(userTempCorrection), 1) + "'></td>";
+  msg += "<td><form id='tc' method='POST' action='/settings'><button type='submit'>" + String(webText(WT_SAVE)) + "</button></form></td>";
+  if (saved == "corr") msg += savedMsg;
+  if (server.hasArg("error")) msg += "<td class='msg' style='color:#FF4500'>" + String(webText(WT_INVALID)) + " -" + webNumber(String(corrMax, 1)) + " .. +" + webNumber(String(corrMax, 1)) + "</td>";
+  msg += "</tr>\n</table>\n";
+
+  // Section 2: notes about the temperature correction
+  msg += "<h2>" + String(webText(WT_NOTE)) + "</h2>\n";
+  msg += "<p class='note'>" + String(webText(WT_CORR_LABEL)) + " " + unit + " (-" + webNumber(String(corrMax, 1)) + " .. +" + webNumber(String(corrMax, 1)) + ").<br>" + String(webText(WT_CORR_HINT)) + "<br>\n";
+  String jump = webText(WT_JUMP);
+  jump.replace("{N}", String(useFahrenheit ? 27 : 15));
+  msg += jump + "<br>\n" + String(webText(WT_HUMIDITY)) + "<br>\n" + String(webText(WT_BATTERY_NOTE)) + "</p></div>\n";
+  msg += "<p><a href='/'>" + String(webText(WT_BACK_MAIN)) + "</a></p>\n";
+  // Refresh only the temperature every 15 s from /live: one request at a time, aborted after 10 s.
+  // The sensor needs up to 6.5 s to answer, because loop() sleeps between the measurements.
+  // The WebServer is single-threaded, so the page must not keep it busy; the input field is not touched while typing.
+  msg += "<script>if(location.search){history.replaceState(null,'',location.pathname);}document.oninput=function(){document.querySelectorAll('.msg').forEach(function(m){m.remove();});};</script>\n";
+  msg += "<script>var busy=false;setInterval(function(){if(busy)return;busy=true;var c=new AbortController();";
+  msg += "var t=setTimeout(function(){c.abort();},10000);fetch('/live',{signal:c.signal}).then(function(r){if(!r.ok)throw 0;return r.text();})";
+  msg += ".then(function(h){document.getElementById('live').innerHTML=h;}).catch(function(){}).then(function(){clearTimeout(t);busy=false;});},15000);</script>\n";
+  msg += "</body>\n</html>\n";
+  server.send(200, "text/html; charset=utf-8", msg);
+}
+
+bool isSameOrigin() {
+  // Cross-site request protection: a state-changing request must come from the sensor's own web page.
+  // The host in the Origin header (fallback: Referer) has to match the Host header of the request.
+  String origin = server.header("Origin");
+  if (origin.length() == 0) origin = server.header("Referer");
+  String host = server.hostHeader();
+  int start = origin.indexOf("://");
+  if (start < 0 || host.length() == 0) return false;  // missing headers and "Origin: null" are rejected
+  start += 3;
+  int end = origin.indexOf('/', start);
+  String originHost = (end < 0) ? origin.substring(start) : origin.substring(start, end);
+  return originHost.equalsIgnoreCase(host);
+}
+
+void HandleSettingsPost() {
+  if (!isSameOrigin()) {
+    server.send(403, "text/plain", "Forbidden: request from another origin");
+    return;
+  }
+  // Device settings toggles (same functions as the device menu)
+  if (server.hasArg("action")) {
+    String a = server.arg("action");
+    if (a == "battery") toggleMaxBattery();
+    else if (a == "unit") toggleTempUnit();
+    else if (a == "lang") toggleLanguage();
+    else if (a == "invert") toggleInvertDisplay();
+    else if (a == "font") toggleFont();
+    else if (a == "led") { toggleLEDonUSB(); setLED(co2); }
+    server.sendHeader("Location", "/settings");
+    server.send(303);
+    return;
+  }
+  if (server.hasArg("altitude")) {
+    String m = server.arg("altitude");
+    bool ok = m.length() > 0 && m.length() <= 4;
+    for (unsigned int i = 0; i < m.length(); i++) if (!isDigit(m.charAt(i))) ok = false;
+    ok = ok && m.toInt() <= ALTITUDE_MAX;  // the browser already checks the range
+    if (ok) setAltitude(m.toInt());
+    server.sendHeader("Location", ok ? "/settings?saved=alt" : "/settings");
+    server.send(303);
+    return;
+  }
+  // Temperature correction: entered in the unit selected on the device, stored internally in degC
+  String v = server.arg("corr");
+  v.trim();
+  v.replace(",", ".");
+  bool valid = v.length() > 0;
+  int dots = 0;
+  for (unsigned int i = 0; i < v.length() && valid; i++) {
+    char c = v.charAt(i);
+    if (c == '.') dots++;
+    else if ((c == '-' || c == '+') && i == 0) continue;
+    else if (!isDigit(c)) valid = false;
+  }
+  if (dots > 1) valid = false;
+  float corrMax = tempDeltaToUnit(USER_TEMP_CORR_MAX);
+  float newCorr = valid ? v.toFloat() : 999.0f;
+  if (!valid || newCorr < -corrMax || newCorr > corrMax) {
+    server.sendHeader("Location", "/settings?error=1");
+    server.send(303);
+    return;
+  }
+  newCorr = roundf(newCorr * 10.0f) / 10.0f;               // 0.1 steps in the entered unit
+  userTempCorrection = useFahrenheit ? newCorr / 1.8f : newCorr;
+  preferences.begin("co2-sensor", false);
+  preferences.putFloat("userTempCorr", userTempCorrection);
+  preferences.end();
+  // Sensor accepts configuration only while idle (datasheet 3.7).
+  // stopPeriodicMeasurement() of the library (v1.1.0) already waits the required 500 ms.
+  scd4x.stopPeriodicMeasurement();
+  scd4x.setTemperatureOffset(getTempOffset());
+  scd4x.startPeriodicMeasurement();
+  server.sendHeader("Location", "/settings?saved=corr");
+  server.send(303);
+}
+#endif /* airgradient */
 
 void initOnce() {
   initEpdOnce();
@@ -387,9 +605,6 @@ void initOnce() {
     EEPROM.write(1, 3);  // write HWSubRev 3
     HWSubRev = 3;
     EEPROM.commit();
-    preferences.begin("co2-sensor", false);
-    preferences.putFloat("MBV", 3.95);  // default maxBatteryVoltage
-    preferences.end();
 
     Wire.end();
     if (HWSubRev < 3) {
@@ -415,7 +630,6 @@ void initOnce() {
   }
 
   preferences.begin("co2-sensor", true);
-  maxBatteryVoltage = preferences.getFloat("MBV", 3.95);
   useWiFi = preferences.getBool("WiFi", false);
   LEDonBattery = preferences.getBool("LEDonBattery", false);
   LEDonUSB = preferences.getBool("LEDonUSB", true);
@@ -428,11 +642,15 @@ void initOnce() {
   invertDisplay = preferences.getBool("invertDisplay", false);
   useFahrenheit = preferences.getBool("useFahrenheit", false);
   english = preferences.getBool("english", false);
+  userTempCorrection = preferences.getFloat("userTempCorr", 0.0f);
+  if (isnan(userTempCorrection) || userTempCorrection < -USER_TEMP_CORR_MAX || userTempCorrection > USER_TEMP_CORR_MAX) userTempCorrection = 0.0f;
+  altitude = preferences.getUShort("altitude", HEIGHT_ABOVE_SEA_LEVEL);
+  if (altitude > ALTITUDE_MAX) altitude = HEIGHT_ABOVE_SEA_LEVEL;
   preferences.end();
 
   scd4x.stopPeriodicMeasurement();  // stop potentially previously started measurement
   scd4x.getSerialNumber(serialNumber);
-  scd4x.setSensorAltitude(HEIGHT_ABOVE_SEA_LEVEL);
+  scd4x.setSensorAltitude(altitude);
   scd4x.setAutomaticSelfCalibrationEnabled(1); // Or use setAutomaticSelfCalibrationTarget if needed
   scd4x.setTemperatureOffset(getTempOffset());
   if (!BatteryMode) scd4x.startPeriodicMeasurement();
@@ -589,50 +807,89 @@ void updateBatteryMode() {
 }
 
 float readBatteryVoltage() {
-  // IO5 for voltage divider measurement
-  float voltage;
-  if (HWSubRev > 1) voltage = (analogRead(BATTERY_VOLTAGE) * 3.33) / 5358.0;
-  else voltage = (analogRead(BATTERY_VOLTAGE) * 3.33) / 5084.0 + 0.02;
+  // IO5: battery via a 1M/1M voltage divider with 100nF to ground
+  if (HWSubRev == 1) return (analogRead(BATTERY_VOLTAGE) * 3.33) / 5084.0 + 0.02;
 
-  if ((voltage > maxBatteryVoltage) && (voltage < 4.2) && (digitalRead(USB_PRESENT) == LOW)) {
-    maxBatteryVoltage = voltage;
-    preferences.begin("co2-sensor", false);
-    preferences.putFloat("MBV", voltage);  // save maxBatteryVoltage
-    preferences.end();
-  }
-  return voltage;
+  // calibrated reading (factory ADC calibration in eFuse), average of 16
+  uint32_t millivolts = 0;
+  for (int i = 0; i < 16; i++) millivolts += analogReadMilliVolts(BATTERY_VOLTAGE);
+  return millivolts / 16.0f * 2.0f / 1000.0f;
 }
 
-int counter = 0;
+/* Charge limit (hwsubrev 3, on by default, "100%" in the Display menu turns it off):
+   on USB power the battery is kept at ~80%.
+   The voltage under charge current reads higher than at rest, so charging
+   is paused for a moment before the voltage is checked: right after boot,
+   plug-in or turning the limit on, then every minute (400 mA into 800 mAh,
+   so at most ~1% above the limit). */
+#define CHARGE_STOP_VOLTAGE    4.00   // V at rest, ~80%
+#define CHARGE_RESTART_VOLTAGE 3.97   // V at rest, ~76%: the voltage still settles a bit after the stop
+#define CHARGE_CHECK_INTERVAL  60000  // ms
+#define CHARGE_PAUSE           2000   // ms without charge current before reading
+
+enum : uint8_t { CHARGING, MEASURING, STOPPED };
+uint8_t chargeState = CHARGING;
+unsigned long chargeStateSince = 0UL - CHARGE_CHECK_INTERVAL;  // check right after boot
+
+void setChargeState(uint8_t state) {  // uint8_t: Arduino puts the prototype above the enum
+  chargeState = state;
+  chargeStateSince = millis();
+  digitalWrite(DISABLE_CHARGING, state == CHARGING ? LOW : HIGH);
+}
+
 void updateCharging() {
-  if (!BatteryMode && limitMaxBattery) {
-    float voltage = readBatteryVoltage();
-    if      (voltage > 4.0 && counter < 13) counter++; // prevent hysteresis
-    else if (voltage > 3.9 && counter > 12) {
-      digitalWrite(DISABLE_CHARGING, HIGH);
-    } else {
-      digitalWrite(DISABLE_CHARGING, LOW);
-      counter = 0;
-    }
+  if (HWSubRev < 3) return;
+  if (BatteryMode || !limitMaxBattery) {
+    if (chargeState != CHARGING) setChargeState(CHARGING);
+    chargeStateSince = millis() - CHARGE_CHECK_INTERVAL;  // check right away once the limit applies again
+    return;
+  }
+
+  unsigned long elapsed = millis() - chargeStateSince;
+  switch (chargeState) {
+    case CHARGING:
+      if (elapsed >= CHARGE_CHECK_INTERVAL) setChargeState(MEASURING);  // pause charging
+      break;
+    case MEASURING:
+      if (elapsed >= CHARGE_PAUSE)
+        setChargeState(readBatteryVoltage() >= CHARGE_STOP_VOLTAGE ? STOPPED : CHARGING);
+      break;
+    case STOPPED:
+      if (elapsed >= CHARGE_CHECK_INTERVAL) {
+        if (readBatteryVoltage() < CHARGE_RESTART_VOLTAGE) setChargeState(CHARGING);
+        else chargeStateSince = millis();
+      }
+      break;
   }
 }
 void toggleMaxBattery() {
     limitMaxBattery = !limitMaxBattery;
-    preferences.begin("fsensor", false);
+    preferences.begin("co2-sensor", false);  // same namespace as in initOnce(), otherwise the setting is lost after a restart
     preferences.putBool("limitMaxBattery", limitMaxBattery);
     preferences.end();
     updateCharging();
 }
 
-uint8_t calcBatteryPercentage(float voltage) {
-  voltage += (4.2 - maxBatteryVoltage);  // in field calibration
+// LiCoO2 LiPo open-circuit voltage (the sensor sleeps most of the time, so the cell is at rest),
+// 5% steps, linear in between. 0% at the 3.2 V low battery cutoff.
+static const struct { uint16_t millivolts; uint8_t percent; } lipoCurve[] = {
+  {3200,  0}, {3300,  1}, {3400,  3}, {3500,  5}, {3580,  8}, {3610, 10}, {3660, 15},
+  {3705, 20}, {3735, 25}, {3755, 30}, {3775, 35}, {3790, 40}, {3805, 45}, {3825, 50},
+  {3850, 55}, {3875, 60}, {3900, 65}, {3930, 70}, {3965, 75}, {4000, 80}, {4040, 85},
+  {4080, 90}, {4130, 95}, {4180, 100}
+};
 
-  if (voltage <= 3.62)
-    return 75 * pow((voltage - 3.2), 2.);
-  else if (voltage <= 4.19)
-    return 2836.9625 * pow(voltage, 4) - 43987.4889 * pow(voltage, 3) + 255233.8134 * pow(voltage, 2) - 656689.7123 * voltage + 632041.7303;
-  else
-    return 100;
+uint8_t calcBatteryPercentage(float voltage) {
+  int millivolts = voltage * 1000.0f;
+  if (millivolts <= lipoCurve[0].millivolts) return 0;
+  for (int i = 1; i < sizeof(lipoCurve) / sizeof(lipoCurve[0]); i++) {
+    if (millivolts < lipoCurve[i].millivolts) {
+      int dv = lipoCurve[i].millivolts - lipoCurve[i-1].millivolts;
+      int dp = lipoCurve[i].percent - lipoCurve[i-1].percent;
+      return lipoCurve[i-1].percent + ((millivolts - lipoCurve[i-1].millivolts) * dp + dv / 2) / dv;
+    }
+  }
+  return 100;
 }
 
 void calibrate() {
@@ -827,9 +1084,14 @@ void startWiFi() {
   delay(100);
   server.on("/", HandleRootClient);
   server.on("/metrics", HandleRoot);
+  server.on("/settings", HTTP_GET, HandleSettingsGet);
+  server.on("/live", HTTP_GET, HandleLive);
+  server.on("/settings", HTTP_POST, HandleSettingsPost);
   server.on("/favicon.ico", handleFavicon);
   server.on("/update", HTTP_POST, HandleUpdate, HandleUpdateUpload);
   server.onNotFound(HandleNotFound);
+  static const char* collectedHeaders[] = { "Origin", "Referer", "Accept-Language" };  // needed by isSameOrigin() and setWebLanguage()
+  server.collectHeaders(collectedHeaders, 3);
   server.begin();
   Serial.println("HTTP server started at ip " + WiFi.localIP().toString() + ":" + String(port));
 #endif /* airgradient */
@@ -895,6 +1157,7 @@ void setup() {
     setLED(co2);
 
     scd4x.wakeUp();
+    scd4x.setSensorAltitude(altitude);
     scd4x.setTemperatureOffset(getTempOffset());
     scd4x.startPeriodicMeasurement();
     /* Wait for co2 measurement */
@@ -947,6 +1210,7 @@ void loop() {
   if (BatteryMode) {
     if (!comingFromDeepSleep) scd4x.stopPeriodicMeasurement();
     scd4x.wakeUp();
+    scd4x.setSensorAltitude(altitude);
     scd4x.setTemperatureOffset(getTempOffset());
 
     /* check if temp/humidity changed */
@@ -954,6 +1218,7 @@ void loop() {
     uint16_t dummyCo2; // CO2 output is returned as 0 ppm
     float new_humidity = 0.0f;
     error = scd4x.readMeasurement(dummyCo2, new_temperature, new_humidity);
+    if (!error) new_temperature += getSoftwareTempCorrection();
     if (!error
     && (skipMeasurement > 1) 
     && (fabs(new_temperature - temperature) < 0.5)
@@ -967,9 +1232,11 @@ void loop() {
 
     if (HWSubRev < 3) scd4x.measureSingleShot(); // Ignore first measurement after wake up.
     error = scd4x.measureAndReadSingleShot(new_co2, new_temperature, humidity);
+    if (!error) new_temperature += getSoftwareTempCorrection();
     scd4x.powerDown();
   } else {
     error = scd4x.readMeasurement(new_co2, new_temperature, humidity);
+    if (!error) new_temperature += getSoftwareTempCorrection();
   }
   lastMeasurementTimeMs = millis();
   if (error) {
@@ -1030,8 +1297,9 @@ void loop() {
       float voltage = readBatteryVoltage();
       if (voltage < 3.2) lowBatteryMode();
       displayBattery(calcBatteryPercentage(voltage));
-    } else if (useWiFi) {
-      displayWiFiStrengh();
+    } else {
+      if (useWiFi) displayWiFiStrengh();
+      displayChargingState();
     }
   }
 
