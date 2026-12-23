@@ -504,7 +504,7 @@ void displayLowBattery() {
     Paint_DrawString_EN(32, 120, "Charge", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(32, 150, "Battery", &Font24, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(32, 120, "Batterie", &Font24, BLACK, WHITE);
+    Paint_DrawString_EN(66, 120, "Akku", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(32, 150, "aufladen", &Font24, BLACK, WHITE);
   }
 
@@ -698,7 +698,8 @@ void displayCO2HistoryGraph() {
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(WIDTH-11*3, HEIGHT-16, "now", &Font16, WHITE, BLACK);
+  const char* now = english ? "now" : "jetzt";
+  Paint_DrawString_EN(WIDTH - textWidth(now, 16), HEIGHT-16, now, &Font16, WHITE, BLACK);
 
   int privY = getCO2Measurement(0);
   for (int x=1; x<WIDTH; x++) {
@@ -750,7 +751,8 @@ void displayTempHumHistoryGraph() {
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(WIDTH-11*3, HEIGHT-16, "now", &Font16, WHITE, BLACK);
+  const char* now = english ? "now" : "jetzt";
+  Paint_DrawString_EN(WIDTH - textWidth(now, 16), HEIGHT-16, now, &Font16, WHITE, BLACK);
 
   int privYtemp = getTempMeasurement(0);
   int privYhum = getHumMeasurement(0);
@@ -968,7 +970,7 @@ void displayOptionsMenu(uint8_t selectedOption) {
 void displayFUNMenu(uint8_t selectedOption) {
   const char* FUNmenuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(75, 0, "FUN", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "FUN" : "SPASS", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_FUN_OPTIONS; i++) {
@@ -2005,6 +2007,15 @@ bool displayTicTacToe() {
   }
 }
 
+// 12 letters are 4 px too wide for the display, so they are set 1 px closer
+void drawKalibrierung() {
+  const char* text = "Kalibrierung";
+  for (int i = 0; text[i]; i++) {
+    char letter[2] = {text[i], 0};
+    Paint_DrawString_EN(4 + 16*i, 128, letter, &Font24, BLACK, WHITE);
+  }
+}
+
 void displayCalibrationWarning() {
   Paint_Clear(BLACK);
 
@@ -2023,9 +2034,9 @@ void displayCalibrationWarning() {
     Paint_DrawString_EN(1, 168, "for 3+ minutes. Or", &Font16, BLACK, WHITE);
     Paint_DrawString_EN(1, 184, "hold knob to stop", &Font16, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(6, 128, "Kalibration", &Font24, BLACK, WHITE);
-    Paint_DrawString_EN(1, 152, "Sensor fur 3+ min.", &Font16, BLACK, WHITE);
-    Paint_DrawString_EN(1, 168, "nach drausen legen", &Font16, BLACK, WHITE);
+    drawKalibrierung();
+    drawText(1, 152, "Sensor für 3+ min.", 16, true);
+    Paint_DrawString_EN(1, 168, "draussen hinlegen", &Font16, BLACK, WHITE);
     Paint_DrawString_EN(1, 184, "Knopf = abbrechen", &Font16, BLACK, WHITE);
   }
 
@@ -2048,8 +2059,8 @@ void DisplayCalibrationFail() {
     Paint_DrawString_EN(6, 128, "Calibration", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(6, 152, "FAILED", &Font24, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(6, 128, "Kalibration", &Font24, BLACK, WHITE);
-    Paint_DrawString_EN(6, 152, "FEHLGESCHLAGEN", &Font24, BLACK, WHITE);
+    drawKalibrierung();
+    Paint_DrawString_EN(6, 152, "MISSLUNGEN", &Font24, BLACK, WHITE);
   }
 
   updateDisplay();
@@ -2059,13 +2070,14 @@ void DisplayCalibrationResult(int correction) {
   Paint_Clear(BLACK);
 
   Paint_DrawString_EN(74, 100, "OK!", &Font24, BLACK, WHITE);
-  Paint_DrawString_EN(6, 152, "correction:", &Font24, BLACK, WHITE);
+  const char* title = english ? "correction:" : "Korrektur:";
+  drawText(100 - textWidth(title, 24) / 2, 152, title, 24, true);
 
   char acorrection[16];
   if (correction < 0) {
          snprintf(acorrection, sizeof(acorrection), "-%d ppm", -correction);
   } else snprintf(acorrection, sizeof(acorrection),  "%d ppm",  correction);
-  Paint_DrawString_EN(0, 176, acorrection, &Font24, BLACK, WHITE);
+  drawText(100 - textWidth(acorrection, 24) / 2, 176, acorrection, 24, true);
 
   updateDisplay();
 }
@@ -2231,7 +2243,7 @@ void displayinfo() {
   extern uint64_t serialNumber;
   Paint_Clear(WHITE);
 
-  Paint_DrawString_EN(0, 1, "MAC Address:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(0, 1, english ? "MAC Address:" : "MAC-Adresse:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(0, 17, WiFi.macAddress().c_str(), &Font16, WHITE, BLACK);
 
   char serial[19] = "SCD4x:";
@@ -2257,20 +2269,21 @@ void displayinfo() {
   uptime_h %= 24;
   uptime_m %= 60;
   char uptime[40];
-  sprintf(uptime, "%dD %d:%02d", uptime_d, uptime_h , uptime_m);
-  Paint_DrawString_EN(1, 65, "Up-time:", &Font16, WHITE, BLACK);
+  sprintf(uptime, english ? "%dD %d:%02d" : "%dT %d:%02d", uptime_d, uptime_h , uptime_m);
+  Paint_DrawString_EN(1, 65, english ? "Up-time:" : "Betrieb:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(89, 65, uptime, &Font16, WHITE, BLACK);
 
   Paint_DrawString_EN(1, 81, "Version:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(89, 81, VERSION, &Font16, WHITE, BLACK);
 
-  Paint_DrawString_EN(1, 97, "Battery Voltage:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(1, 97, english ? "Battery Voltage:" : "Akkuspannung:", &Font16, WHITE, BLACK);
   char batteryvolt[12];
   sprintf(batteryvolt, "%.2fV", readBatteryVoltage());
   Paint_DrawString_EN(1, 113, batteryvolt, &Font16, WHITE, BLACK);
 
   if (WiFi.status() == WL_CONNECTED) {
-    char signalStrength[19] = "SNR:";
+    char signalStrength[19];
+    strcpy(signalStrength, english ? "SNR:" : "Signal:");
     char buffer[5];
     sprintf(buffer, "%d", WiFi.RSSI());
     strcat(signalStrength, buffer);
@@ -2281,8 +2294,8 @@ void displayinfo() {
     Paint_DrawString_EN(1, 184, ip.c_str(), &Font16, WHITE, BLACK);
   }
 
-  Paint_DrawString_EN(1, 129, "USB_ACTIVE:", &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(122, 129, USB_ACTIVE? "yes":"no", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(1, 129, english ? "USB_ACTIVE:" : "USB aktiv:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(122, 129, english ? (USB_ACTIVE ? "yes" : "no") : (USB_ACTIVE ? "ja" : "nein"), &Font16, WHITE, BLACK);
 
   // only needed for debugging. This interrupts the SCD40
   /*float tOffset;

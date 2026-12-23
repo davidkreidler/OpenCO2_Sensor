@@ -87,7 +87,7 @@ const char* GermanMenuItems[NUM_OPTIONS] = {
   "Spass"
 };
 const char* GermanLEDmenuItems[NUM_LED_OPTIONS] = {
-  "Batterie",
+  "Akku",
   "mit USB",
   "Farbe",
   "Hell",
