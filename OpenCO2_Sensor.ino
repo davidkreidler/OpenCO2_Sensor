@@ -509,12 +509,13 @@ void HandleSettingsGet() {
   jump.replace("{N}", String(useFahrenheit ? 27 : 15));
   msg += jump + "<br>\n" + String(webText(WT_HUMIDITY)) + "<br>\n" + String(webText(WT_BATTERY_NOTE)) + "</p></div>\n";
   msg += "<p><a href='/'>" + String(webText(WT_BACK_MAIN)) + "</a></p>\n";
-  // Refresh only the live values every 5 s from /live: one request at a time, aborted after 3 s.
+  // Refresh only the temperature every 15 s from /live: one request at a time, aborted after 10 s.
+  // The sensor needs up to 6.5 s to answer, because loop() sleeps between the measurements.
   // The WebServer is single-threaded, so the page must not keep it busy; the input field is not touched while typing.
   msg += "<script>if(location.search){history.replaceState(null,'',location.pathname);}document.oninput=function(){document.querySelectorAll('.msg').forEach(function(m){m.remove();});};</script>\n";
   msg += "<script>var busy=false;setInterval(function(){if(busy)return;busy=true;var c=new AbortController();";
-  msg += "var t=setTimeout(function(){c.abort();},3000);fetch('/live',{signal:c.signal}).then(function(r){if(!r.ok)throw 0;return r.text();})";
-  msg += ".then(function(h){document.getElementById('live').innerHTML=h;}).catch(function(){}).then(function(){clearTimeout(t);busy=false;});},5000);</script>\n";
+  msg += "var t=setTimeout(function(){c.abort();},10000);fetch('/live',{signal:c.signal}).then(function(r){if(!r.ok)throw 0;return r.text();})";
+  msg += ".then(function(h){document.getElementById('live').innerHTML=h;}).catch(function(){}).then(function(){clearTimeout(t);busy=false;});},15000);</script>\n";
   msg += "</body>\n</html>\n";
   server.send(200, "text/html; charset=utf-8", msg);
 }
