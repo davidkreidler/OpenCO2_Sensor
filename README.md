@@ -84,6 +84,7 @@ Choose between:
   * `Dino` jump over the cacti, hold the button to jump higher. Speed and jumps follow the offline dino game in Chrome.
   * `Bird` short press flaps. Fly through the gaps between the pipes.
   * `TicTacToe` short press moves the cursor, long press places your X. The sensor gets stronger with every win.
+  * `Tipsy Test` reaction test: press the button as soon as the LED turns green, the average of three rounds counts. Just for fun, no alcohol test.
 
 <p><img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/fun_menu.png" width="160" alt="Fun menu"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/snake.gif" width="160" alt="Snake"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/dino.gif" width="160" alt="Dino"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/bird.gif" width="160" alt="Bird"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/tictactoe.gif" width="160" alt="TicTacToe"> <img src="https://github.com/davidkreidler/OpenCO2_Sensor/raw/main/pictures/games/game_over.png" width="160" alt="Game over"></p>
 

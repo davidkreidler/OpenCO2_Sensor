@@ -37,6 +37,7 @@ enum FUNMenuOptions {
   DINO,
   BIRD,
   TICTACTOE,
+  REACTION,
   EXIT_FUN,
   NUM_FUN_OPTIONS
 };
@@ -73,6 +74,7 @@ const char* EnglishFUNmenuItems[NUM_FUN_OPTIONS] = {
   "Dino",
   "Bird",
   "TicTacToe",
+  "Tipsy Test",
   "Exit"
 };
 
@@ -108,6 +110,7 @@ const char* GermanFUNmenuItems[NUM_FUN_OPTIONS] = {
   "Dino",
   "Vogel",
   "TicTacToe",
+  "Promille",
   "Beenden"
 };
 

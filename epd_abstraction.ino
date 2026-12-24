@@ -377,6 +377,10 @@ void FUNMenu() {
             while (displayTicTacToe()) {}
             refreshes = 1;
             break;
+          case REACTION:
+            while (displayReaction()) {}  // play again until a long press
+            refreshes = 1;
+            break;
           case EXIT_FUN:
             return;
         }
@@ -2018,6 +2022,129 @@ bool displayTicTacToe() {
       return showGameOver(wins, "tttHigh");
     }
   }
+}
+
+/* Reaction test ("Tipsy Test"): press the button as soon as the LED turns green.
+   Three rounds, the average counts. The LED gives the start signal, because the
+   e-paper is too slow for it. Just for fun, it says nothing about alcohol. */
+#define REACTION_ROUNDS 3
+#define REACTION_MAX_MS 3000  // a round without a press counts as this time
+
+// Same LED for all settings: it has to light up even if the LED is turned off in the menu
+void reactionLED(uint8_t red, uint8_t green, uint8_t blue) {
+  digitalWrite(LED_POWER, HWSubRev == 3 ? HIGH : LOW);  // LED ON
+  leds[0] = CRGB (red, green, blue);
+  FastLED.show();
+}
+
+bool displayReaction() {
+  Paint_Clear(WHITE);
+  if (comingFromDeepSleep && HWSubRev > 1) {
+    EPD_1IN54_V2_Init_Partial_After_Powerdown();
+    EPD_1IN54_V2_writePrevImage(BlackImage);
+  } else {
+    EPD_1IN54_V2_Init_Partial();
+  }
+
+  char text[32];
+  unsigned long sum = 0;
+  int last = 0;
+  for (int round = 1; round <= REACTION_ROUNDS;) {
+    reactionLED(0, 0, 0);
+    Paint_Clear(WHITE);
+    snprintf(text, sizeof(text), english ? "Round %d/%d" : "Runde %d/%d", round, REACTION_ROUNDS);
+    drawTextCentered(20, text, 24);
+    drawTextCentered(80, english ? "LED turns green:" : "LED wird grün:", 16);
+    drawTextCentered(100, english ? "press!" : "drücken!", 16);
+    if (last) {
+      snprintf(text, sizeof(text), "%d ms", last);
+      drawTextCentered(150, text, 24);
+    }
+    EPD_1IN54_V2_DisplayPart(BlackImage);
+    while (digitalRead(BUTTON) == 0) delay(10);  // release from before
+    delay(50);
+
+    // red = wait, random time so that it can't be guessed
+    reactionLED(60, 0, 0);
+    unsigned long waitMs = 2000 + esp_random() % 4000;
+    unsigned long start = millis();
+    bool early = false;
+    while (!early && millis() - start < waitMs) {
+      early = digitalRead(BUTTON) == 0;
+      delay(1);
+    }
+    if (early) {
+      reactionLED(50, 0, 80);  // violet
+      Paint_Clear(WHITE);
+      drawTextCentered(88, english ? "Psychic!" : "Hellseher!", 24);
+      EPD_1IN54_V2_DisplayPart(BlackImage);
+      start = millis();
+      while (digitalRead(BUTTON) == 0) {
+        if (millis() - start > 1000) return false;  // long press: back to the menu
+        delay(10);
+      }
+      for (int i = 0; i < 8; i++) {
+        reactionLED(i % 2 ? 50 : 0, 0, i % 2 ? 80 : 0);
+        delay(150);
+      }
+      continue;  // same round again
+    }
+
+    reactionLED(0, 100, 0);
+    start = millis();
+    while (digitalRead(BUTTON) != 0 && millis() - start < REACTION_MAX_MS) delay(1);
+    last = millis() - start;
+    sum += last;
+    round++;
+  }
+  reactionLED(0, 0, 0);
+
+  int average = sum / REACTION_ROUNDS;
+  const char* line1;
+  const char* line2 = "";
+  uint8_t red = 0, green = 0, blue = 0;  // LED blinks in a color that fits the result
+  if (average < 250) {
+    line1 = english ? "Sober." : "Nüchtern.";
+    line2 = english ? "Or coffee." : "Oder Kaffee.";
+    green = 100;
+  } else if (average < 400) {
+    line1 = english ? "A glass of wine?" : "Ein Glas Wein?";
+    red = 90; blue = 15;    // wine red
+  } else if (average <= 700) {
+    line1 = english ? "Call a cab!" : "Taxi rufen!";
+    red = 100; green = 60;  // taxi yellow
+  } else {
+    line1 = english ? "Sleepyhead!" : "Schlaftablette!";
+    blue = 80;              // night blue
+  }
+
+  Paint_Clear(WHITE);
+  drawTextCentered(8, line1, 16);
+  drawTextCentered(28, line2, 16);
+  snprintf(text, sizeof(text), "%d", average);
+  Paint_DrawString_EN(100 - (int)strlen(text) * big.Width / 2, 56, text, &big, WHITE, BLACK);
+  drawTextCentered(130, "ms", 16);
+  drawTextCentered(160, english ? "Just fun, no alcohol test!" : "Nur Spass, kein Alkoholtest!", 12);
+  drawTextCentered(184, english ? "Press: again  Hold: menu" : "Kurz: nochmal  Lang: Menü", 12);
+  EPD_1IN54_V2_DisplayPart(BlackImage);
+
+  while (digitalRead(BUTTON) == 0) delay(10);  // release from the last round
+  delay(50);
+  unsigned long start = millis();
+  while (digitalRead(BUTTON) != 0) {
+    unsigned long shown = millis() - start;
+    if (shown > 60000) return false;  // nobody playing anymore
+    bool on = shown / 400 % 2 == 0;
+    reactionLED(on ? red : 0, on ? green : 0, on ? blue : 0);
+    delay(20);
+  }
+  reactionLED(0, 0, 0);
+  start = millis();
+  while (digitalRead(BUTTON) == 0) {
+    if (millis() - start > 1000) return false;  // long press: back to the menu
+    delay(10);
+  }
+  return true;
 }
 
 // 12 letters are 4 px too wide for the display, so they are set 1 px closer
