@@ -52,7 +52,10 @@ void clearMenu() {
     //refreshes = 1;
     displayWriteMeasuerments(co2, temperature, humidity);
     if (BatteryMode) displayBattery(calcBatteryPercentage(readBatteryVoltage()));
-    else if (useWiFi) displayWiFiStrengh(); 
+    else {
+      if (useWiFi) displayWiFiStrengh();
+      displayChargingState();
+    }
     updateDisplay();
 }
 
@@ -159,7 +162,7 @@ void LEDMenu() {
           case COLOR:
             useSmoothLEDcolor = !useSmoothLEDcolor;
             preferences.begin("co2-sensor", false);
-            preferences.putBool("useSmoothLEDcolor", useSmoothLEDcolor);
+            preferences.putBool("smoothLEDcolor", useSmoothLEDcolor);  // key: max 15 characters
             preferences.end();
             break;
           case BRIGHTNESS:
@@ -853,9 +856,11 @@ void displayFUNMenu(uint8_t selectedOption) {
 
 void invertSelected(uint8_t selectedOption) {
 #ifdef EINK_1IN54V2
+  // exact rows: the text starts at y = 25*(selectedOption+1), the bar 1 px above it
+  int top = 25*(selectedOption+1) - 1;
   for (int x = 0; x < 200; x++) {
-    for (int y = 25*(selectedOption+1)/8; y < 25*(selectedOption+2)/8; y++) {
-      BlackImage[y+x*25] = ~BlackImage[y+x*25];
+    for (int y = top; y < top + 25; y++) {
+      BlackImage[y/8+x*25] ^= 0x80 >> (y%8);
     }
   }
 #endif /* EINK_1IN54V2 */
@@ -1328,8 +1333,11 @@ void gameButtonISR() {
 }
 
 void startGameButton() {
-  gamePressHead = gamePressTail = 0;
-  gameLastPress = gameLastRelease = micros();
+  gamePressHead = 0;
+  gamePressTail = 0;
+  unsigned long now = micros();
+  gameLastPress = now;
+  gameLastRelease = now;
   attachInterrupt(digitalPinToInterrupt(BUTTON), gameButtonISR, CHANGE);
 }
 
@@ -1991,6 +1999,18 @@ void displayWiFi(bool useWiFi) {
   updateDisplay();
 }
 
+/* hwsubrev 3 on USB power: flash below the WiFi symbol while charging */
+void displayChargingState() {
+  const unsigned char chargingIcon[] = {  // flash
+    0XFF,0XFF,0XFF,0XFF,0X7D,0XFF,0X3C,0XFF,0X1C,0X3F,0X0C,0X1F,0X04,0X0F,0X00,0X07,
+    0X80,0X63,0XE0,0X79,0XF8,0X7E,0XFE,0X7F,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF,0XFF
+  };
+
+  if (HWSubRev < 3 || BatteryMode) return;
+                                                                //xStart,yStart,W_Image,H_Image
+  if (chargeState == CHARGING) Paint_DrawImage(chargingIcon, 40, 87, 16, 16);
+}
+
 void displayWiFiStrengh() {
   if (WiFi.status() != WL_CONNECTED) {
     const unsigned char wifiAP[] = {
@@ -2116,12 +2136,8 @@ void displayinfo() {
 
   Paint_DrawString_EN(1, 97, "Battery Voltage:", &Font16, WHITE, BLACK);
   char batteryvolt[12];
-  sprintf(batteryvolt, "%.2f", readBatteryVoltage());
-  strcat(batteryvolt, "V max: ");
+  sprintf(batteryvolt, "%.2fV", readBatteryVoltage());
   Paint_DrawString_EN(1, 113, batteryvolt, &Font16, WHITE, BLACK);
-  sprintf(batteryvolt, "%.2f", maxBatteryVoltage);
-  strcat(batteryvolt, "V");
-  Paint_DrawString_EN(122, 113, batteryvolt, &Font16, WHITE, BLACK);
 
   if (WiFi.status() == WL_CONNECTED) {
     char signalStrength[19] = "SNR:";
