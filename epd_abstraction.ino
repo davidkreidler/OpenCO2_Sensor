@@ -539,11 +539,13 @@ void displayWriteMeasuerments(uint16_t co2, float temperature, float humidity) {
     int offset = 0;
     if (temperature >= 100) offset = 29; // for Fahrenheit > 37,7 °C
 
-    Paint_DrawString_EN(60+offset, 4, useFahrenheit? "*F" : "*C", &bahn_sml, WHITE, BLACK);
-    Paint_DrawString_EN(60+offset, 32, ",", &sml, WHITE, BLACK);
+    Paint_DrawString_EN(57+offset, 4, useFahrenheit? "*F" : "*C", &bahn_sml, WHITE, BLACK);
+    // decimal point (bahn_sml has no '.' glyph, so 3x3 pixels on the baseline of the digit) or comma
+    if (english) Paint_ClearWindows(63+offset, 45, 66+offset, 48, BLACK);
+    else         Paint_DrawString_EN(62+offset, 32, ",", &sml, WHITE, BLACK);
     char decimal[4];
     sprintf(decimal, "%d", ((int)(temperature * 10)) % 10);
-    Paint_DrawString_EN(71+offset, 27, decimal, &sml, WHITE, BLACK);
+    Paint_DrawString_EN(70+offset, 27, decimal, &sml, WHITE, BLACK);
 
     /* humidity */
     Paint_DrawNum(124, 5, humidity, &mid, BLACK, WHITE);
@@ -695,6 +697,7 @@ void displayCO2HistoryGraph() {
 
   char duration[20];
   sprintf(duration, "%.1f", index/120.0);
+  decimalSeparator(duration);
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
@@ -729,11 +732,14 @@ void displayTempHumHistoryGraph() {
   Paint_Clear(WHITE);
   char temp[20];
   sprintf(temp, "%.1f", mintemp/10.0);
+  decimalSeparator(temp);
   strcat(temp, "C");
   Paint_DrawString_EN(0, 0, temp, &Font16, WHITE, BLACK);
   sprintf(temp, "%.1f", avgtemp/10.0);
+  decimalSeparator(temp);
   Paint_DrawString_EN(100-11, 0, temp, &Font16, WHITE, BLACK);
   sprintf(temp, "%.1f", maxtemp/10.0);
+  decimalSeparator(temp);
   Paint_DrawString_EN(200-11*4, 0, temp, &Font16, WHITE, BLACK);
 
   Paint_DrawString_EN(100-11-17, 4, "O", &Font24, WHITE, BLACK);
@@ -748,6 +754,7 @@ void displayTempHumHistoryGraph() {
 
   char duration[20];
   sprintf(duration, "%.1f", index/40.0);
+  decimalSeparator(duration);
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
@@ -878,6 +885,12 @@ void drawText(int x, int y, const char* text, int size, bool inverted = false) {
     }
     x += f->Width;
   }
+}
+
+// Numbers on the display: decimal comma in German, decimal point in English
+void decimalSeparator(char* number) {
+  char* point = strchr(number, '.');
+  if (point && !english) *point = ',';
 }
 
 int textWidth(const char* text, int size) {
@@ -2234,8 +2247,8 @@ void displayWiFiStrengh() {
   sprintf(minute, "%02d", timeinfo.tm_min);
   Paint_DrawString_EN(1, 150, hour, &mid, WHITE, BLACK);
                 // XCenter,YCenter,radius
-  Paint_DrawCircle(1+29*2+4, 150+15, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
-  Paint_DrawCircle(1+29*2+4, 150+29, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
+  Paint_DrawCircle(1+29*2+6, 150+15, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
+  Paint_DrawCircle(1+29*2+6, 150+29, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
   Paint_DrawString_EN(1+29*2+9, 150, minute, &mid, WHITE, BLACK);
 }
 
@@ -2256,6 +2269,7 @@ void displayinfo() {
 
   char average_temp[40];
   sprintf(average_temp, "%.1f", sumTemp/10);
+  decimalSeparator(average_temp);
   Paint_DrawString_EN(1, 49, "ESP32:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(67, 49, average_temp, &Font16, WHITE, BLACK);
   // Unit: Font16 has no degree glyph ('*' is an asterisk), so the degree sign is drawn as a circle
@@ -2279,6 +2293,7 @@ void displayinfo() {
   Paint_DrawString_EN(1, 97, english ? "Battery Voltage:" : "Akkuspannung:", &Font16, WHITE, BLACK);
   char batteryvolt[12];
   sprintf(batteryvolt, "%.2fV", readBatteryVoltage());
+  decimalSeparator(batteryvolt);
   Paint_DrawString_EN(1, 113, batteryvolt, &Font16, WHITE, BLACK);
 
   if (WiFi.status() == WL_CONNECTED) {
