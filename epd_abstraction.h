@@ -155,6 +155,9 @@ enum WebTexts {
   WT_LED,
   WT_ALTITUDE,
   WT_BATTERY,
+  WT_OTA_DONE,
+  WT_OTA_SIGNATURE,
+  WT_OTA_SIGNED_ONLY,
   NUM_WEB_TEXTS
 };
 const char* EnglishWebTexts[NUM_WEB_TEXTS] = {
@@ -196,7 +199,10 @@ const char* EnglishWebTexts[NUM_WEB_TEXTS] = {
   "Choose file",
   "LED (USB power)",
   "Height above sea level (m)",
-  "Charge battery to"
+  "Charge battery to",
+  "Done, the sensor restarts now.",
+  "invalid signature",
+  "Only signed releases can be installed here, unsigned firmware can be copied to the sensor's USB drive."
 };
 const char* GermanWebTexts[NUM_WEB_TEXTS] = {
   "Temp-Korrektur",
@@ -237,7 +243,10 @@ const char* GermanWebTexts[NUM_WEB_TEXTS] = {
   "Datei ausw&auml;hlen",
   "LED (USB-Betrieb)",
   "H&ouml;he &uuml;. Meer (m)",
-  "Akku laden bis"
+  "Akku laden bis",
+  "Fertig, der Sensor startet jetzt neu.",
+  "ung&uuml;ltige Signatur",
+  "Hier lassen sich nur signierte Versionen installieren. Eigene Firmware auf das USB-Laufwerk des Sensors kopieren."
 };
 
 typedef struct {

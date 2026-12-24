@@ -254,10 +254,10 @@ void HandleRootClient() {
   message += "  else e.innerHTML = versionNumber(latest) ? '" + String(webText(WT_OTA_UPTODATE)) + "' : '" + String(webText(WT_OTA_NOCHECK)) + "';\n";
   message += " }).catch(() => e.innerHTML = '" + String(webText(WT_OTA_NOCHECK)) + "'); }\n";
   message += "function install() { e.innerHTML = '" + String(webText(WT_OTA_DOWNLOADING)) + " ' + latest + '...';\n";
-  message += " fetch('" OTA_FIRMWARE_URL "', { cache: 'no-store' }).then(r => { if (!r.ok) throw 'download failed (HTTP ' + r.status + ')'; return r.blob(); })\n";
+  message += " fetch('" OTA_FIRMWARE_URL "', { cache: 'no-store' }).then(r => { if (!r.ok) throw 'HTTP ' + r.status; return r.blob(); })\n";
   message += " .then(b => upload(b, latest)).catch(err => e.innerHTML = '" + String(webText(WT_OTA_FAILED)) + " ' + err); }\n";
   message += "function upload(b, name) { e.innerHTML = '" + String(webText(WT_OTA_INSTALLING)) + " ' + name + '" + String(webText(WT_OTA_NOUNPLUG)) + "'; let f = new FormData(); f.append('firmware', b, 'FIRMWARE.BIN');\n";
-  message += " fetch('/update?size=' + b.size, { method: 'POST', body: f }).then(r => r.text()).then(t => { e.innerHTML = t; if (t.startsWith('Done')) setTimeout(() => location.reload(), 30000); })\n";
+  message += " fetch('/update?size=' + b.size, { method: 'POST', body: f }).then(r => r.text().then(t => { e.innerHTML = t; if (r.ok) setTimeout(() => location.reload(), 30000); }))\n";
   message += " .catch(err => e.innerHTML = '" + String(webText(WT_OTA_FAILED)) + " ' + err); }</script>\n";
   message += "<script>\n";
 
@@ -328,7 +328,7 @@ void HandleRootClient() {
 
   message = "];\nconst numPoints2 = " + String(index) + ";\n";
   message += "let times2 = generateValues(startTime, endTime, numPoints2).map(time => new Date(time));\n";
-  message += "const data2 = [{x: times2, y: y1Values, name: 'Temperature', line: { color: '#FF4500' }, mode:'lines'}, {x: times2, y: y2Values, name: 'Humidity', line: { color: '#1E90FF' }, yaxis: 'y2', mode:'lines'}];\n";
+  message += "const data2 = [{x: times2, y: y1Values, name: '" + String(webText(WT_MAIN_TEMPERATURE)) + "', line: { color: '#FF4500' }, mode:'lines'}, {x: times2, y: y2Values, name: '" + String(webText(WT_MAIN_HUMIDITY)) + "', line: { color: '#1E90FF' }, yaxis: 'y2', mode:'lines'}];\n";
   message += "const layout2 = { showlegend: false, yaxis: {title: {text: '" + String(webText(WT_MAIN_TEMPERATURE)) + " (\\u00B0" + String(useFahrenheit? "F" : "C");
   message += ")', font: { color: '#FF4500',size: 20}}}, yaxis2: {title: {text: '" + String(webText(WT_MAIN_HUMIDITY)) + " (%)', font: { color: '#1E90FF',size: 20}}, overlaying: 'y', side: 'right'}, plot_bgcolor:'black', paper_bgcolor:'black'};\n";
   message += "Plotly.newPlot('TempHumPlot', data2, layout2" + String(webEnglish ? "" : ", {locale: 'de'}") + ");\n";
@@ -374,12 +374,14 @@ void HandleUpdateUpload() {
 }
 
 void HandleUpdate() {
+  setWebLanguage();
   if (signedUpdate.isFinished() && !signedUpdate.hasError()) {
-    server.send(200, "text/plain", "Done, the sensor restarts now.");
+    server.send(200, "text/plain", webText(WT_OTA_DONE));
     restartForUpdate = true;
   } else {
-    server.send(500, "text/plain", String("Update failed: ") + signedUpdate.errorString() +
-                ". Only signed releases can be installed here, unsigned firmware can be copied to the sensor's USB drive.");
+    // other errors keep the (English) text of the Update library
+    String error = signedUpdate.getError() == UPDATE_ERROR_SIGN ? webText(WT_OTA_SIGNATURE) : signedUpdate.errorString();
+    server.send(500, "text/plain", String(webText(WT_OTA_FAILED)) + " " + error + ". " + webText(WT_OTA_SIGNED_ONLY));
   }
 }
 #endif /* airgradient */
