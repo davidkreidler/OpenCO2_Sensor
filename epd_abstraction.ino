@@ -2034,7 +2034,7 @@ bool displayTicTacToe() {
 void reactionLED(uint8_t red, uint8_t green, uint8_t blue) {
   digitalWrite(LED_POWER, HWSubRev == 3 ? HIGH : LOW);  // LED ON
   leds[0] = CRGB (red, green, blue);
-  FastLED.show();
+  showLED();
 }
 
 bool displayReaction() {

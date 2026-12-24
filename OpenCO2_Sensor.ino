@@ -621,7 +621,7 @@ void initOnce() {
     scd4x.begin(Wire, 0x62); // 0x62 is the default I2C address for SCD4x
 
     leds[0] = CRGB (5, 5, 5);
-    FastLED.show();
+    showLED();
     displayInitTestMode();
 
     scd4x.stopPeriodicMeasurement();
@@ -693,6 +693,16 @@ void getColor(uint16_t co2, int* red, int* green, int* blue) {
   }
 }
 
+// FastLED 3.10.10 leaves the APA102 data line HIGH after a transfer. With the LED power switched off,
+// the LED can be supplied through this line and light up red (hwsubrev 1 and 2).
+void showLED() {
+  FastLED.show();
+  if (HWSubRev < 3) {
+    gpio_set_level(GPIO_NUM_40, 0);  // data
+    gpio_set_level(GPIO_NUM_39, 0);  // clock
+  }
+}
+
 void setLED(uint16_t co2) {
   updateBatteryMode();
   if ((BatteryMode && !LEDonBattery)
@@ -700,7 +710,7 @@ void setLED(uint16_t co2) {
     // already off: sending data to the unpowered LED makes it flash red (hwsubrev 2)
     if (digitalRead(LED_POWER) == (HWSubRev == 3 ? LOW : HIGH)) return;
     leds[0] = CRGB (0, 0, 0);
-    FastLED.show();
+    showLED();
     if (HWSubRev == 3) digitalWrite(LED_POWER, LOW);  // LED OFF
     else               digitalWrite(LED_POWER, HIGH); // LED OFF
     return;
@@ -717,7 +727,7 @@ void setLED(uint16_t co2) {
   blue  = (int)(blue  * (ledbrightness / 100.0));
 
   leds[0] = CRGB (red, green, blue);
-  FastLED.show();
+  showLED();
 }
 
 void lowBatteryMode() {
@@ -946,7 +956,7 @@ void rainbowMode() {
     }
 
     leds[0] = CRGB (red, green, blue);
-    FastLED.show();
+    showLED();
     if (j == 255) j = 0;
     if (digitalRead(BUTTON) == 0) return;
     delay(20);
