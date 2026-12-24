@@ -154,10 +154,7 @@ void LEDMenu() {
             preferences.end();
             break;
           case onUSB:
-            LEDonUSB = !LEDonUSB;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("LEDonUSB", LEDonUSB);
-            preferences.end();
+            toggleLEDonUSB();
             break;
           case COLOR:
             useSmoothLEDcolor = !useSmoothLEDcolor;
@@ -195,6 +192,95 @@ void LEDMenu() {
   }
 }
 
+/* Display settings, shared by the device menu and the web settings page */
+void toggleInvertDisplay() {
+  invertDisplay = !invertDisplay;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("invertDisplay", invertDisplay);
+  preferences.end();
+}
+
+void toggleTempUnit() {
+  useFahrenheit = !useFahrenheit;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("useFahrenheit", useFahrenheit);
+  preferences.end();
+}
+
+void toggleLanguage() {
+  english = !english;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("english", english);
+  preferences.end();
+}
+
+void toggleLEDonUSB() {
+  LEDonUSB = !LEDonUSB;
+  preferences.begin("co2-sensor", false);
+  preferences.putBool("LEDonUSB", LEDonUSB);
+  preferences.end();
+}
+
+void setAltitude(uint16_t meters) {
+  altitude = min(meters, (uint16_t)ALTITUDE_MAX);
+  preferences.begin("co2-sensor", false);
+  preferences.putUShort("altitude", altitude);
+  preferences.end();
+  if (BatteryMode) return;  // the sensor sleeps, it gets the value at the next wake up
+  // Sensor accepts configuration only while idle
+  scd4x.stopPeriodicMeasurement();
+  scd4x.setSensorAltitude(altitude);
+  scd4x.startPeriodicMeasurement();
+}
+
+/* Enter the altitude with one button: short press = digit + 1, long press = next digit,
+   after the last digit the value is saved. Without a press for 20 s nothing is changed. */
+void altitudeMenu() {
+  char digits[8];
+  snprintf(digits, sizeof(digits), "%04u", (unsigned)altitude);
+  for (int pos = 0; pos < 4;) {
+    Paint_Clear(WHITE);
+    drawTextCentered(0, english ? "HEIGHT" : "HÖHE", 24);
+    Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
+    int x = 100 - 2 * big.Width;
+    Paint_DrawString_EN(x, 45, digits, &big, WHITE, BLACK);
+    fillRect(x + pos * big.Width + 4, 118, x + (pos + 1) * big.Width - 4, 123);
+    drawTextCentered(135, english ? "m above sea level" : "Meter über NHN", 16);
+    drawTextCentered(168, english ? "Press: digit +1" : "Kurz: Ziffer +1", 12);
+    if (pos < 3) drawTextCentered(184, english ? "Hold: next digit" : "Lang: nächste Stelle", 12);
+    else         drawTextCentered(184, english ? "Hold: save" : "Lang: speichern", 12);
+    updateDisplay();
+
+    int press = tttWaitForPress(20000);
+    if (press == 0) return;
+    if (press == 1) {
+      digits[pos]++;
+      if (digits[pos] > (pos == 0 ? '3' : '9')) digits[pos] = '0';  // up to 3000 m
+    } else {
+      pos++;
+    }
+  }
+  setAltitude(atoi(digits));
+  while (digitalRead(BUTTON) == 0) delay(20);  // still held
+}
+
+void toggleFont() {
+  font += 1;
+  font %= 2;
+  changeFont(font);
+  preferences.begin("co2-sensor", false);
+  preferences.putInt("font", font);
+  preferences.end();
+}
+
+bool webEnglish = false;  // language of the web page being built, set per request by setWebLanguage()
+
+const char* webText(int id) {
+  // Text for the web pages in the language of the current request
+  if (id < 0 || id >= NUM_WEB_TEXTS) return "";
+  return webEnglish ? EnglishWebTexts[id] : GermanWebTexts[id];
+}
+
 void OptionsMenu() {  
   uint8_t selectedOption = 0;
   displayOptionsMenu(selectedOption);
@@ -217,30 +303,19 @@ void OptionsMenu() {
             toggleMaxBattery();
             break;
           case INVERT:
-            invertDisplay = !invertDisplay;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("invertDisplay", invertDisplay);
-            preferences.end();
+            toggleInvertDisplay();
             break;
           case TEMP_UNIT:
-            useFahrenheit = !useFahrenheit;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("useFahrenheit", useFahrenheit);
-            preferences.end(); 
+            toggleTempUnit();
             break;
           case LANGUAGE:
-            english = !english;
-            preferences.begin("co2-sensor", false);
-            preferences.putBool("english", english);
-            preferences.end(); 
+            toggleLanguage();
             break;
           case FONT:
-            font += 1;
-            font %= 2;
-            changeFont(font);
-            preferences.begin("co2-sensor", false);
-            preferences.putInt("font", font);
-            preferences.end();
+            toggleFont();
+            break;
+          case ALTITUDE:
+            altitudeMenu();
             break;
           case EXIT_DISPLAY:
             return;
@@ -300,6 +375,10 @@ void FUNMenu() {
             break;
           case TICTACTOE:
             while (displayTicTacToe()) {}
+            refreshes = 1;
+            break;
+          case REACTION:
+            while (displayReaction()) {}  // play again until a long press
             refreshes = 1;
             break;
           case EXIT_FUN:
@@ -429,7 +508,7 @@ void displayLowBattery() {
     Paint_DrawString_EN(32, 120, "Charge", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(32, 150, "Battery", &Font24, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(32, 120, "Batterie", &Font24, BLACK, WHITE);
+    Paint_DrawString_EN(66, 120, "Akku", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(32, 150, "aufladen", &Font24, BLACK, WHITE);
   }
 
@@ -464,11 +543,13 @@ void displayWriteMeasuerments(uint16_t co2, float temperature, float humidity) {
     int offset = 0;
     if (temperature >= 100) offset = 29; // for Fahrenheit > 37,7 °C
 
-    Paint_DrawString_EN(60+offset, 4, useFahrenheit? "*F" : "*C", &bahn_sml, WHITE, BLACK);
-    Paint_DrawString_EN(60+offset, 32, ",", &sml, WHITE, BLACK);
+    Paint_DrawString_EN(57+offset, 4, useFahrenheit? "*F" : "*C", &bahn_sml, WHITE, BLACK);
+    // decimal point (bahn_sml has no '.' glyph, so 3x3 pixels on the baseline of the digit) or comma
+    if (english) Paint_ClearWindows(63+offset, 45, 66+offset, 48, BLACK);
+    else         Paint_DrawString_EN(62+offset, 32, ",", &sml, WHITE, BLACK);
     char decimal[4];
     sprintf(decimal, "%d", ((int)(temperature * 10)) % 10);
-    Paint_DrawString_EN(71+offset, 27, decimal, &sml, WHITE, BLACK);
+    Paint_DrawString_EN(70+offset, 27, decimal, &sml, WHITE, BLACK);
 
     /* humidity */
     Paint_DrawNum(124, 5, humidity, &mid, BLACK, WHITE);
@@ -620,10 +701,12 @@ void displayCO2HistoryGraph() {
 
   char duration[20];
   sprintf(duration, "%.1f", index/120.0);
+  decimalSeparator(duration);
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(WIDTH-11*3, HEIGHT-16, "now", &Font16, WHITE, BLACK);
+  const char* now = english ? "now" : "jetzt";
+  Paint_DrawString_EN(WIDTH - textWidth(now, 16), HEIGHT-16, now, &Font16, WHITE, BLACK);
 
   int privY = getCO2Measurement(0);
   for (int x=1; x<WIDTH; x++) {
@@ -653,11 +736,14 @@ void displayTempHumHistoryGraph() {
   Paint_Clear(WHITE);
   char temp[20];
   sprintf(temp, "%.1f", mintemp/10.0);
+  decimalSeparator(temp);
   strcat(temp, "C");
   Paint_DrawString_EN(0, 0, temp, &Font16, WHITE, BLACK);
   sprintf(temp, "%.1f", avgtemp/10.0);
+  decimalSeparator(temp);
   Paint_DrawString_EN(100-11, 0, temp, &Font16, WHITE, BLACK);
   sprintf(temp, "%.1f", maxtemp/10.0);
+  decimalSeparator(temp);
   Paint_DrawString_EN(200-11*4, 0, temp, &Font16, WHITE, BLACK);
 
   Paint_DrawString_EN(100-11-17, 4, "O", &Font24, WHITE, BLACK);
@@ -672,10 +758,12 @@ void displayTempHumHistoryGraph() {
 
   char duration[20];
   sprintf(duration, "%.1f", index/40.0);
+  decimalSeparator(duration);
   strcat(duration, "h");
   Paint_DrawString_EN(0, HEIGHT-16, "-", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(11, HEIGHT-16, duration, &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(WIDTH-11*3, HEIGHT-16, "now", &Font16, WHITE, BLACK);
+  const char* now = english ? "now" : "jetzt";
+  Paint_DrawString_EN(WIDTH - textWidth(now, 16), HEIGHT-16, now, &Font16, WHITE, BLACK);
 
   int privYtemp = getTempMeasurement(0);
   int privYhum = getHumMeasurement(0);
@@ -771,10 +859,63 @@ void history() {
   }
 }
 
+// Draws text with German umlauts (UTF-8). The fonts only have ASCII characters,
+// so an umlaut is its base letter plus two dots. size: 24, 16 or 12, inverted: white on black
+void drawText(int x, int y, const char* text, int size, bool inverted = false) {
+  UWORD background = inverted ? BLACK : WHITE, color = inverted ? WHITE : BLACK;
+  sFONT* f = size == 24 ? &Font24 : size == 16 ? &Font16 : &Font12;
+  int dot = size == 24 ? 3 : 2;
+  for (; *text; text++) {
+    char letter[2] = {*text, 0};
+    int dotsY = -1;
+    if ((uint8_t)*text == 0xC3 && text[1]) {
+      text++;
+      dotsY = size == 24 ? 3 : size == 16 ? 2 : 0;
+      switch ((uint8_t)*text) {
+        case 0xA4: letter[0] = 'a'; break;
+        case 0xB6: letter[0] = 'o'; break;
+        case 0xBC: letter[0] = 'u'; break;
+        case 0x84: letter[0] = 'A'; dotsY = 0; break;
+        case 0x96: letter[0] = 'O'; dotsY = 0; break;
+        case 0x9C: letter[0] = 'U'; dotsY = 0; break;
+        default:   letter[0] = '?'; dotsY = -1;
+      }
+    }
+    Paint_DrawString_EN(x, y, letter, f, background, color);
+    if (dotsY >= 0) {
+      int middle = x + f->Width / 2;
+      Paint_ClearWindows(middle - dot - 1, y + dotsY, middle - 1, y + dotsY + dot, color);
+      Paint_ClearWindows(middle + 2, y + dotsY, middle + 2 + dot, y + dotsY + dot, color);
+    }
+    x += f->Width;
+  }
+}
+
+// Numbers on the display: decimal comma in German, decimal point in English
+void decimalSeparator(char* number) {
+  char* point = strchr(number, '.');
+  if (point && !english) *point = ',';
+}
+
+int textWidth(const char* text, int size) {
+  int letters = 0;
+  for (; *text; text++) if ((*text & 0xC0) != 0x80) letters++;  // UTF-8: don't count following bytes
+  return letters * (size == 24 ? 17 : size == 16 ? 11 : 7);
+}
+
+void drawTextCentered(int y, const char* text, int size) {
+  drawText(100 - textWidth(text, size) / 2, y, text, size);
+}
+
+// Value at the right edge of a menu row
+void drawMenuValue(int option, const char* value) {
+  drawText(197 - textWidth(value, 24), 25*(option+1), value, 24);
+}
+
 void displayMenu(uint8_t selectedOption) {
   const char* menuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(66, 0, "Menu", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "Menu" : "Menü", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_OPTIONS; i++) {
@@ -816,23 +957,28 @@ void displayLEDMenu(uint8_t selectedOption) {
 }
 
 void displayOptionsMenu(uint8_t selectedOption) {
-  const char* OptionsMenuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(40, 0, "DISPLAY", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "SETTINGS" : "EINSTELLUNG", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_DISPLAY_OPTIONS; i++) {
-    if (english) OptionsMenuItem = EnglishOptionsMenuItems[i];
-    else         OptionsMenuItem = GermanOptionsMenuItems[i];
-    Paint_DrawString_EN(5, 25*(i+1), OptionsMenuItem, &Font24, WHITE, BLACK);
+    drawText(5, 25*(i+1), english ? EnglishOptionsMenuItems[i] : GermanOptionsMenuItems[i], 24);
   }
 
-  if (limitMaxBattery  && HWSubRev > 2) Paint_DrawString_EN(200-17*4, 25, "~80%", &Font24, WHITE, BLACK);
-  else Paint_DrawString_EN(200-17*4, 25, "100%", &Font24, WHITE, BLACK);
-
-  Paint_DrawString_EN(166, 25*3, (useFahrenheit? "*F":"*C"), &Font24, WHITE, BLACK);
-  Paint_DrawNum(149, 25*5, (int32_t)(font+1), &Font24, BLACK, WHITE);
-  Paint_DrawString_EN(166, 25*5, "/2", &Font24, WHITE, BLACK);
+  drawMenuValue(MAX_BATTERY, (limitMaxBattery && HWSubRev > 2) ? "~80%" : "100%");
+  if (english) drawMenuValue(INVERT, invertDisplay ? "ON" : "OFF");
+  else         drawMenuValue(INVERT, invertDisplay ? "AN" : "AUS");
+  // Temperature unit: Font24 has no degree glyph ('*' is an asterisk), so the degree sign is drawn as a circle
+  drawMenuValue(TEMP_UNIT, useFahrenheit ? "F" : "C");
+  // two 1 px circles give a 2 px ring (matches the Font24 stroke width)
+  Paint_DrawCircle(173, 25*3 + 7, 4, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+  Paint_DrawCircle(173, 25*3 + 7, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
+  drawMenuValue(LANGUAGE, english ? "ENG" : "DEU");
+  char text[8];
+  snprintf(text, sizeof(text), "%u/2", (unsigned)(font + 1));
+  drawMenuValue(FONT, text);
+  snprintf(text, sizeof(text), "%um", (unsigned)altitude);
+  drawMenuValue(ALTITUDE, text);
 
   invertSelected(selectedOption);
   updateDisplay();
@@ -841,7 +987,7 @@ void displayOptionsMenu(uint8_t selectedOption) {
 void displayFUNMenu(uint8_t selectedOption) {
   const char* FUNmenuItem;
   Paint_Clear(WHITE);
-  Paint_DrawString_EN(75, 0, "FUN", &Font24, WHITE, BLACK);
+  drawTextCentered(0, english ? "FUN" : "SPASS", 24);
   Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
 
   for (int i=0; i<NUM_FUN_OPTIONS; i++) {
@@ -1878,6 +2024,138 @@ bool displayTicTacToe() {
   }
 }
 
+/* Reaction test ("Tipsy Test"): press the button as soon as the LED turns green.
+   Three rounds, the average counts. The LED gives the start signal, because the
+   e-paper is too slow for it. Just for fun, it says nothing about alcohol. */
+#define REACTION_ROUNDS 3
+#define REACTION_MAX_MS 3000  // a round without a press counts as this time
+
+// Same LED for all settings: it has to light up even if the LED is turned off in the menu
+void reactionLED(uint8_t red, uint8_t green, uint8_t blue) {
+  digitalWrite(LED_POWER, HWSubRev == 3 ? HIGH : LOW);  // LED ON
+  leds[0] = CRGB (red, green, blue);
+  showLED();
+}
+
+bool displayReaction() {
+  Paint_Clear(WHITE);
+  if (comingFromDeepSleep && HWSubRev > 1) {
+    EPD_1IN54_V2_Init_Partial_After_Powerdown();
+    EPD_1IN54_V2_writePrevImage(BlackImage);
+  } else {
+    EPD_1IN54_V2_Init_Partial();
+  }
+
+  char text[32];
+  unsigned long sum = 0;
+  int last = 0;
+  for (int round = 1; round <= REACTION_ROUNDS;) {
+    reactionLED(0, 0, 0);
+    Paint_Clear(WHITE);
+    snprintf(text, sizeof(text), english ? "Round %d/%d" : "Runde %d/%d", round, REACTION_ROUNDS);
+    drawTextCentered(20, text, 24);
+    drawTextCentered(80, english ? "LED turns green:" : "LED wird grün:", 16);
+    drawTextCentered(100, english ? "press!" : "drücken!", 16);
+    if (last) {
+      snprintf(text, sizeof(text), "%d ms", last);
+      drawTextCentered(150, text, 24);
+    }
+    EPD_1IN54_V2_DisplayPart(BlackImage);
+    while (digitalRead(BUTTON) == 0) delay(10);  // release from before
+    delay(50);
+
+    // red = wait, random time so that it can't be guessed
+    reactionLED(60, 0, 0);
+    unsigned long waitMs = 2000 + esp_random() % 4000;
+    unsigned long start = millis();
+    bool early = false;
+    while (!early && millis() - start < waitMs) {
+      early = digitalRead(BUTTON) == 0;
+      delay(1);
+    }
+    if (early) {
+      reactionLED(50, 0, 80);  // violet
+      Paint_Clear(WHITE);
+      drawTextCentered(88, english ? "Psychic!" : "Hellseher!", 24);
+      EPD_1IN54_V2_DisplayPart(BlackImage);
+      start = millis();
+      while (digitalRead(BUTTON) == 0) {
+        if (millis() - start > 1000) return false;  // long press: back to the menu
+        delay(10);
+      }
+      for (int i = 0; i < 8; i++) {
+        reactionLED(i % 2 ? 50 : 0, 0, i % 2 ? 80 : 0);
+        delay(150);
+      }
+      continue;  // same round again
+    }
+
+    reactionLED(0, 100, 0);
+    start = millis();
+    while (digitalRead(BUTTON) != 0 && millis() - start < REACTION_MAX_MS) delay(1);
+    last = millis() - start;
+    sum += last;
+    round++;
+  }
+  reactionLED(0, 0, 0);
+
+  int average = sum / REACTION_ROUNDS;
+  const char* line1;
+  const char* line2 = "";
+  uint8_t red = 0, green = 0, blue = 0;  // LED blinks in a color that fits the result
+  if (average < 250) {
+    line1 = english ? "Sober." : "Nüchtern.";
+    line2 = english ? "Or coffee." : "Oder Kaffee.";
+    green = 100;
+  } else if (average < 400) {
+    line1 = english ? "A glass of wine?" : "Ein Glas Wein?";
+    red = 90; blue = 15;    // wine red
+  } else if (average <= 700) {
+    line1 = english ? "Call a cab!" : "Taxi rufen!";
+    red = 100; green = 60;  // taxi yellow
+  } else {
+    line1 = english ? "Sleepyhead!" : "Schlaftablette!";
+    blue = 80;              // night blue
+  }
+
+  Paint_Clear(WHITE);
+  drawTextCentered(8, line1, 16);
+  drawTextCentered(28, line2, 16);
+  snprintf(text, sizeof(text), "%d", average);
+  Paint_DrawString_EN(100 - (int)strlen(text) * big.Width / 2, 56, text, &big, WHITE, BLACK);
+  drawTextCentered(130, "ms", 16);
+  drawTextCentered(160, english ? "Just fun, no alcohol test!" : "Nur Spass, kein Alkoholtest!", 12);
+  drawTextCentered(184, english ? "Press: again  Hold: menu" : "Kurz: nochmal  Lang: Menü", 12);
+  EPD_1IN54_V2_DisplayPart(BlackImage);
+
+  while (digitalRead(BUTTON) == 0) delay(10);  // release from the last round
+  delay(50);
+  unsigned long start = millis();
+  while (digitalRead(BUTTON) != 0) {
+    unsigned long shown = millis() - start;
+    if (shown > 60000) return false;  // nobody playing anymore
+    bool on = shown / 400 % 2 == 0;
+    reactionLED(on ? red : 0, on ? green : 0, on ? blue : 0);
+    delay(20);
+  }
+  reactionLED(0, 0, 0);
+  start = millis();
+  while (digitalRead(BUTTON) == 0) {
+    if (millis() - start > 1000) return false;  // long press: back to the menu
+    delay(10);
+  }
+  return true;
+}
+
+// 12 letters are 4 px too wide for the display, so they are set 1 px closer
+void drawKalibrierung() {
+  const char* text = "Kalibrierung";
+  for (int i = 0; text[i]; i++) {
+    char letter[2] = {text[i], 0};
+    Paint_DrawString_EN(4 + 16*i, 128, letter, &Font24, BLACK, WHITE);
+  }
+}
+
 void displayCalibrationWarning() {
   Paint_Clear(BLACK);
 
@@ -1896,9 +2174,9 @@ void displayCalibrationWarning() {
     Paint_DrawString_EN(1, 168, "for 3+ minutes. Or", &Font16, BLACK, WHITE);
     Paint_DrawString_EN(1, 184, "hold knob to stop", &Font16, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(6, 128, "Kalibration", &Font24, BLACK, WHITE);
-    Paint_DrawString_EN(1, 152, "Sensor fur 3+ min.", &Font16, BLACK, WHITE);
-    Paint_DrawString_EN(1, 168, "nach drausen legen", &Font16, BLACK, WHITE);
+    drawKalibrierung();
+    drawText(1, 152, "Sensor für 3+ min.", 16, true);
+    Paint_DrawString_EN(1, 168, "draussen hinlegen", &Font16, BLACK, WHITE);
     Paint_DrawString_EN(1, 184, "Knopf = abbrechen", &Font16, BLACK, WHITE);
   }
 
@@ -1921,8 +2199,8 @@ void DisplayCalibrationFail() {
     Paint_DrawString_EN(6, 128, "Calibration", &Font24, BLACK, WHITE);
     Paint_DrawString_EN(6, 152, "FAILED", &Font24, BLACK, WHITE);
   } else {
-    Paint_DrawString_EN(6, 128, "Kalibration", &Font24, BLACK, WHITE);
-    Paint_DrawString_EN(6, 152, "FEHLGESCHLAGEN", &Font24, BLACK, WHITE);
+    drawKalibrierung();
+    Paint_DrawString_EN(6, 152, "MISSLUNGEN", &Font24, BLACK, WHITE);
   }
 
   updateDisplay();
@@ -1932,13 +2210,14 @@ void DisplayCalibrationResult(int correction) {
   Paint_Clear(BLACK);
 
   Paint_DrawString_EN(74, 100, "OK!", &Font24, BLACK, WHITE);
-  Paint_DrawString_EN(6, 152, "correction:", &Font24, BLACK, WHITE);
+  const char* title = english ? "correction:" : "Korrektur:";
+  drawText(100 - textWidth(title, 24) / 2, 152, title, 24, true);
 
   char acorrection[16];
   if (correction < 0) {
          snprintf(acorrection, sizeof(acorrection), "-%d ppm", -correction);
   } else snprintf(acorrection, sizeof(acorrection),  "%d ppm",  correction);
-  Paint_DrawString_EN(0, 176, acorrection, &Font24, BLACK, WHITE);
+  drawText(100 - textWidth(acorrection, 24) / 2, 176, acorrection, 24, true);
 
   updateDisplay();
 }
@@ -2095,8 +2374,8 @@ void displayWiFiStrengh() {
   sprintf(minute, "%02d", timeinfo.tm_min);
   Paint_DrawString_EN(1, 150, hour, &mid, WHITE, BLACK);
                 // XCenter,YCenter,radius
-  Paint_DrawCircle(1+29*2+4, 150+15, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
-  Paint_DrawCircle(1+29*2+4, 150+29, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
+  Paint_DrawCircle(1+29*2+6, 150+15, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
+  Paint_DrawCircle(1+29*2+6, 150+29, 3, BLACK, DOT_PIXEL_1X1, DRAW_FILL_FULL);
   Paint_DrawString_EN(1+29*2+9, 150, minute, &mid, WHITE, BLACK);
 }
 
@@ -2104,7 +2383,7 @@ void displayinfo() {
   extern uint64_t serialNumber;
   Paint_Clear(WHITE);
 
-  Paint_DrawString_EN(0, 1, "MAC Address:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(0, 1, english ? "MAC Address:" : "MAC-Adresse:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(0, 17, WiFi.macAddress().c_str(), &Font16, WHITE, BLACK);
 
   char serial[19] = "SCD4x:";
@@ -2117,9 +2396,13 @@ void displayinfo() {
 
   char average_temp[40];
   sprintf(average_temp, "%.1f", sumTemp/10);
-  strcat(average_temp, "*C");
+  decimalSeparator(average_temp);
   Paint_DrawString_EN(1, 49, "ESP32:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(67, 49, average_temp, &Font16, WHITE, BLACK);
+  // Unit: Font16 has no degree glyph ('*' is an asterisk), so the degree sign is drawn as a circle
+  int unitX = 67 + 11 * strlen(average_temp);
+  Paint_DrawString_EN(unitX + 9, 49, "C", &Font16, WHITE, BLACK);
+  Paint_DrawCircle(unitX + 5, 49 + 4, 2, BLACK, DOT_PIXEL_1X1, DRAW_FILL_EMPTY);
 
   int uptime_m = esp_timer_get_time() / 1000000 / 60;
   int uptime_h = uptime_m / 60;
@@ -2127,20 +2410,22 @@ void displayinfo() {
   uptime_h %= 24;
   uptime_m %= 60;
   char uptime[40];
-  sprintf(uptime, "%dD %d:%02d", uptime_d, uptime_h , uptime_m);
-  Paint_DrawString_EN(1, 65, "Up-time:", &Font16, WHITE, BLACK);
+  sprintf(uptime, english ? "%dD %d:%02d" : "%dT %d:%02d", uptime_d, uptime_h , uptime_m);
+  Paint_DrawString_EN(1, 65, english ? "Up-time:" : "Betrieb:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(89, 65, uptime, &Font16, WHITE, BLACK);
 
   Paint_DrawString_EN(1, 81, "Version:", &Font16, WHITE, BLACK);
   Paint_DrawString_EN(89, 81, VERSION, &Font16, WHITE, BLACK);
 
-  Paint_DrawString_EN(1, 97, "Battery Voltage:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(1, 97, english ? "Battery Voltage:" : "Akkuspannung:", &Font16, WHITE, BLACK);
   char batteryvolt[12];
   sprintf(batteryvolt, "%.2fV", readBatteryVoltage());
+  decimalSeparator(batteryvolt);
   Paint_DrawString_EN(1, 113, batteryvolt, &Font16, WHITE, BLACK);
 
   if (WiFi.status() == WL_CONNECTED) {
-    char signalStrength[19] = "SNR:";
+    char signalStrength[19];
+    strcpy(signalStrength, english ? "SNR:" : "Signal:");
     char buffer[5];
     sprintf(buffer, "%d", WiFi.RSSI());
     strcat(signalStrength, buffer);
@@ -2151,8 +2436,8 @@ void displayinfo() {
     Paint_DrawString_EN(1, 184, ip.c_str(), &Font16, WHITE, BLACK);
   }
 
-  Paint_DrawString_EN(1, 129, "USB_ACTIVE:", &Font16, WHITE, BLACK);
-  Paint_DrawString_EN(122, 129, USB_ACTIVE? "yes":"no", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(1, 129, english ? "USB_ACTIVE:" : "USB aktiv:", &Font16, WHITE, BLACK);
+  Paint_DrawString_EN(122, 129, english ? (USB_ACTIVE ? "yes" : "no") : (USB_ACTIVE ? "ja" : "nein"), &Font16, WHITE, BLACK);
 
   // only needed for debugging. This interrupts the SCD40
   /*float tOffset;
