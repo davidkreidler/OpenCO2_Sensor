@@ -472,6 +472,8 @@ void setLED(uint16_t co2) {
   updateBatteryMode();
   if ((BatteryMode && !LEDonBattery)
       || (!BatteryMode && !LEDonUSB)) {
+    // already off: sending data to the unpowered LED makes it flash red (hwsubrev 2)
+    if (digitalRead(LED_POWER) == (HWSubRev == 3 ? LOW : HIGH)) return;
     leds[0] = CRGB (0, 0, 0);
     FastLED.show();
     if (HWSubRev == 3) digitalWrite(LED_POWER, LOW);  // LED OFF
