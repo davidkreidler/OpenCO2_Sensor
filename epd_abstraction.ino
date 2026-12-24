@@ -159,7 +159,7 @@ void LEDMenu() {
           case COLOR:
             useSmoothLEDcolor = !useSmoothLEDcolor;
             preferences.begin("co2-sensor", false);
-            preferences.putBool("useSmoothLEDcolor", useSmoothLEDcolor);
+            preferences.putBool("smoothLEDcolor", useSmoothLEDcolor);  // key: max 15 characters
             preferences.end();
             break;
           case BRIGHTNESS:

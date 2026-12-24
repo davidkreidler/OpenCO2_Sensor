@@ -638,7 +638,7 @@ void initOnce() {
   font = preferences.getInt("font", 0);
   if (font == 2) font = 1; // remove gotham font
   changeFont(font);
-  useSmoothLEDcolor = preferences.getBool("useSmoothLEDcolor", true);
+  useSmoothLEDcolor = preferences.getBool("smoothLEDcolor", true);
   invertDisplay = preferences.getBool("invertDisplay", false);
   useFahrenheit = preferences.getBool("useFahrenheit", false);
   english = preferences.getBool("english", false);
@@ -695,6 +695,8 @@ void setLED(uint16_t co2) {
   updateBatteryMode();
   if ((BatteryMode && !LEDonBattery)
       || (!BatteryMode && !LEDonUSB)) {
+    // already off: sending data to the unpowered LED makes it flash red (hwsubrev 2)
+    if (digitalRead(LED_POWER) == (HWSubRev == 3 ? LOW : HIGH)) return;
     leds[0] = CRGB (0, 0, 0);
     FastLED.show();
     if (HWSubRev == 3) digitalWrite(LED_POWER, LOW);  // LED OFF
