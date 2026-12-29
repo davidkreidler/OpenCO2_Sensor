@@ -18,7 +18,7 @@
 #define DEEP_SLEEP_TIME 29124             // 30 sec
 #define DEEP_SLEEP_TIME_NO_DISPLAY_UPDATE DEEP_SLEEP_TIME + 965 // offset for no display update
 static unsigned long lastMeasurementTimeMs = 0;
-#define TEMP_SETTLE_TIME 180000           // ms, temperature and humidity are not reported this long after the SCD4x (re)started
+#define TEMP_SETTLE_TIME (3 * 60 * 1000)  // 3 min, temperature and humidity are not reported this long after the SCD4x (re)started
 static unsigned long scd4xStartTimeMs = 0;
 static bool tempSettled = false;
 
@@ -147,7 +147,7 @@ void handleFavicon() {
 }
 
 /* USB power: after every start of the periodic measurement the SCD4x applies the temperature
-   offset (12.2 degC with WiFi) again step by step. If the device is already warm,
+   offset (6.7 degC with WiFi) again step by step. If the device is already warm,
    temperature and humidity are wrong for the first minutes. */
 void startMeasurement() {
   scd4x.startPeriodicMeasurement();
@@ -390,7 +390,7 @@ void loadCredentials() {
 
 float getTempOffset() {
   if (!BatteryMode) {
-    if (useWiFi) return 12.2;
+    if (useWiFi) return 6.7;  // with WiFi power saving, 12.2 without
     return 4.4;
   } else {
     return 0.0; // was with periodic measurment 0.8
@@ -865,6 +865,7 @@ void startWiFi() {
 #endif /* MQTT */
 
   WiFi.setHostname("OpenCO2");  // hostname when connected to home network
+  WiFi.setSleep(true);  // less self-heating, the core turns power saving off on the ESP32-S2. Changes getTempOffset()
   wifiManager.setConfigPortalBlocking(false);
   wifiManager.setClass("invert"); // dark theme
   wifiManager.setWiFiAutoReconnect(true);
