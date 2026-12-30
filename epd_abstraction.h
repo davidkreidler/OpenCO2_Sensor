@@ -27,7 +27,6 @@ enum DisplayMenuOptions {
   TEMP_UNIT,
   LANGUAGE,
   FONT,
-  ALTITUDE,
   EXIT_DISPLAY,
   NUM_DISPLAY_OPTIONS
 };
@@ -65,7 +64,6 @@ const char* EnglishOptionsMenuItems[NUM_DISPLAY_OPTIONS] = {
   "Unit",
   "Language",
   "Font",
-  "Height",
   "Exit"
 };
 const char* EnglishFUNmenuItems[NUM_FUN_OPTIONS] = {
@@ -101,7 +99,6 @@ const char* GermanOptionsMenuItems[NUM_DISPLAY_OPTIONS] = {
   "Einheit",
   "Sprache",
   "Schrift",
-  "Höhe",
   "Beenden"
 };
 const char* GermanFUNmenuItems[NUM_FUN_OPTIONS] = {

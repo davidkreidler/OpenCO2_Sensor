@@ -233,37 +233,6 @@ void setAltitude(uint16_t meters) {
   scd4x.startPeriodicMeasurement();
 }
 
-/* Enter the altitude with one button: short press = digit + 1, long press = next digit,
-   after the last digit the value is saved. Without a press for 20 s nothing is changed. */
-void altitudeMenu() {
-  char digits[8];
-  snprintf(digits, sizeof(digits), "%04u", (unsigned)altitude);
-  for (int pos = 0; pos < 4;) {
-    Paint_Clear(WHITE);
-    drawTextCentered(0, english ? "HEIGHT" : "HÖHE", 24);
-    Paint_DrawLine(10, 23, 190, 23, BLACK, DOT_PIXEL_1X1, LINE_STYLE_SOLID);
-    int x = 100 - 2 * big.Width;
-    Paint_DrawString_EN(x, 45, digits, &big, WHITE, BLACK);
-    fillRect(x + pos * big.Width + 4, 118, x + (pos + 1) * big.Width - 4, 123);
-    drawTextCentered(135, english ? "m above sea level" : "Meter über NHN", 16);
-    drawTextCentered(168, english ? "Press: digit +1" : "Kurz: Ziffer +1", 12);
-    if (pos < 3) drawTextCentered(184, english ? "Hold: next digit" : "Lang: nächste Stelle", 12);
-    else         drawTextCentered(184, english ? "Hold: save" : "Lang: speichern", 12);
-    updateDisplay();
-
-    int press = tttWaitForPress(20000);
-    if (press == 0) return;
-    if (press == 1) {
-      digits[pos]++;
-      if (digits[pos] > (pos == 0 ? '3' : '9')) digits[pos] = '0';  // up to 3000 m
-    } else {
-      pos++;
-    }
-  }
-  setAltitude(atoi(digits));
-  while (digitalRead(BUTTON) == 0) delay(20);  // still held
-}
-
 void toggleFont() {
   font += 1;
   font %= 2;
@@ -313,9 +282,6 @@ void OptionsMenu() {
             break;
           case FONT:
             toggleFont();
-            break;
-          case ALTITUDE:
-            altitudeMenu();
             break;
           case EXIT_DISPLAY:
             return;
@@ -977,8 +943,6 @@ void displayOptionsMenu(uint8_t selectedOption) {
   char text[8];
   snprintf(text, sizeof(text), "%u/2", (unsigned)(font + 1));
   drawMenuValue(FONT, text);
-  snprintf(text, sizeof(text), "%um", (unsigned)altitude);
-  drawMenuValue(ALTITUDE, text);
 
   invertSelected(selectedOption);
   updateDisplay();

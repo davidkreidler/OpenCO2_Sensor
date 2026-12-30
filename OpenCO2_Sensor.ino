@@ -97,7 +97,7 @@ FirmwareMSC MSC_Update;
 RTC_DATA_ATTR bool USB_ACTIVE = false, initDone = false, BatteryMode = false, comingFromDeepSleep = false;
 RTC_DATA_ATTR bool LEDonBattery, LEDonUSB, useSmoothLEDcolor, invertDisplay, useFahrenheit, useWiFi, english, limitMaxBattery;
 RTC_DATA_ATTR uint8_t ledbrightness, HWSubRev, font, skipMeasurement = 10;
-RTC_DATA_ATTR uint16_t altitude = HEIGHT_ABOVE_SEA_LEVEL; // in m, set in the device menu or on the web page (NVS key "altitude")
+RTC_DATA_ATTR uint16_t altitude = HEIGHT_ABOVE_SEA_LEVEL; // in m, set on the web page (NVS key "altitude")
 #define ALTITUDE_MAX 3000             // SCD4x: 0 .. 3000 m
 RTC_DATA_ATTR float userTempCorrection = 0.0f; // user correction of the displayed temperature in degC (NVS key "userTempCorr")
 #define USER_TEMP_CORR_MAX 10.0f      // allowed user correction: -10.0 .. +10.0 degC
