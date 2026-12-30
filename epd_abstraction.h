@@ -135,7 +135,6 @@ enum WebTexts {
   WT_MAIN_HUMIDITY,
   WT_MAIN_HISTORY,
   WT_MAIN_VERSION,
-  WT_TILE_TOOLTIP,
   WT_FONT,
   WT_OTA_CHECK,
   WT_OTA_FILE,
@@ -155,6 +154,7 @@ enum WebTexts {
   WT_OTA_DONE,
   WT_OTA_SIGNATURE,
   WT_OTA_SIGNED_ONLY,
+  WT_MAIN_SETTINGS,
   NUM_WEB_TEXTS
 };
 const char* EnglishWebTexts[NUM_WEB_TEXTS] = {
@@ -180,10 +180,9 @@ const char* EnglishWebTexts[NUM_WEB_TEXTS] = {
   "Humidity",
   "History",
   "Installed Version:",
-  "Settings and temperature correction",
   "Font",
   "Check for firmware update",
-  "or install signed file (FIRMWARE_SIGNED.BIN):",
+  "or install signed file:",
   "Checking GitHub...",
   "Download and install",
   "Firmware is up to date",
@@ -192,14 +191,15 @@ const char* EnglishWebTexts[NUM_WEB_TEXTS] = {
   "Installing",
   ", do not unplug the sensor (about 1 minute)...",
   "Update failed:",
-  "Back Mainpage",
+  "Back to main page",
   "Choose file",
   "LED (USB power)",
   "Height above sea level (m)",
   "Charge battery to",
   "Done, the sensor restarts now.",
   "invalid signature",
-  "Only signed releases can be installed here, unsigned firmware can be copied to the sensor's USB drive."
+  "Only signed releases can be installed here, unsigned firmware can be copied to the sensor's USB drive.",
+  "Settings"
 };
 const char* GermanWebTexts[NUM_WEB_TEXTS] = {
   "Temp-Korrektur",
@@ -224,10 +224,9 @@ const char* GermanWebTexts[NUM_WEB_TEXTS] = {
   "Luftfeuchte",
   "Historie",
   "Installierte Version:",
-  "Einstellungen und Temperaturkorrektur",
   "Schrift",
   "Nach Firmware-Update suchen",
-  "oder signierte Datei installieren (FIRMWARE_SIGNED.BIN):",
+  "oder signierte Datei installieren:",
   "Suche auf GitHub...",
   "Download und Installation von",
   "Firmware ist aktuell",
@@ -236,14 +235,15 @@ const char* GermanWebTexts[NUM_WEB_TEXTS] = {
   "Installiere",
   ", Sensor nicht abstecken (ca. 1 Minute)...",
   "Update fehlgeschlagen:",
-  "Zur&uuml;ck Hauptseite",
+  "Zur&uuml;ck zur Hauptseite",
   "Datei ausw&auml;hlen",
   "LED (USB-Betrieb)",
   "H&ouml;he &uuml;. Meer (m)",
   "Akku laden bis",
   "Fertig, der Sensor startet jetzt neu.",
   "ung&uuml;ltige Signatur",
-  "Hier lassen sich nur signierte Versionen installieren. Eigene Firmware auf das USB-Laufwerk des Sensors kopieren."
+  "Hier lassen sich nur signierte Versionen installieren. Eigene Firmware auf das USB-Laufwerk des Sensors kopieren.",
+  "Einstellungen"
 };
 
 typedef struct {

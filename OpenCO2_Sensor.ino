@@ -219,7 +219,7 @@ void HandleRootClient() {
 
   String message = "<!DOCTYPE html>\n <html lang='" + String(webEnglish ? "en" : "de") + "'>\n";
   message += "<head>\n <title>OpenCO2 Sensor</title>\n <link rel='icon' href='/favicon.ico' type='image/png' />\n <meta http-equiv='refresh' content='300'>\n";
-  message += "<style> body { font-family: 'Open Sans', verdana, arial, sans-serif; } .fw, .fw button { font: 12px 'Open Sans', verdana, arial, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } .fw button { -webkit-appearance: none; appearance: none; font: inherit; background: #fff; color: #000; border: 1px solid #999; border-radius: 6px; padding: 1px 6px; } .mb { display: none; } @media (pointer: coarse) { .mb { display: inline; } } .container { display: flex; gap: 15px; } .rounded-box { font-family: Verdana, Geneva, sans-serif; width: 400px; height: 300px; border-radius: 25px; position: relative; display: flex; flex-direction: column; justify-content: center; font-size: 4em; border: 4px solid grey; } .descr-text { position: absolute; top: 10px; left: 10px; font-size: 0.5em; } .center-text { font-size: 1.5em; text-align: center; } .unit-text { font-size: 0.5em; } </style>";
+  message += "<style> body { font-family: 'Open Sans', verdana, arial, sans-serif; } .fw, .fw button { font: 12px 'Open Sans', verdana, arial, sans-serif; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } .fw button { -webkit-appearance: none; appearance: none; font: inherit; background: #ccc; color: #000; border: 1px solid #999; border-radius: 6px; padding: 1px 6px; } .mb { display: none; } @media (pointer: coarse) { .mb { display: inline; } } .container { display: flex; gap: 15px; } .rounded-box { font-family: Verdana, Geneva, sans-serif; width: 448px; height: 300px; border-radius: 25px; position: relative; display: flex; flex-direction: column; justify-content: center; font-size: 4em; border: 4px solid grey; } .descr-text { position: absolute; top: 10px; left: 10px; font-size: 0.5em; } .center-text { font-size: 1.5em; text-align: center; } .unit-text { font-size: 0.5em; } </style>";
   message += "</head>\n";
 
   message += "<script src='https://cdn.plot.ly/plotly-3.0.1.min.js' charset='utf-8'></script>\n";
@@ -230,10 +230,12 @@ void HandleRootClient() {
   char tempString[6];
   if (useFahrenheit) sprintf(tempString, "%.1f",(temperature * 1.8f) + 32.0f);  // convert to °F
   else               sprintf(tempString, "%.1f", temperature);
-  message += "<a href='/settings' style='color:inherit;text-decoration:none;display:contents' title='" + String(webText(WT_TILE_TOOLTIP)) + "'><div class='rounded-box'><div class='descr-text'>" + String(webText(WT_MAIN_TEMPERATURE)) + "</div><div class='center-text'><b>" + webNumber(String(tempString)) + "</b><div class='unit-text'>";
-  message += String(useFahrenheit? "&deg;F": "&deg;C") + "</div></div></div></a>\n";
+  message += "<div class='rounded-box'><div class='descr-text'>" + String(webText(WT_MAIN_TEMPERATURE)) + "</div><div class='center-text'><b>" + webNumber(String(tempString)) + "</b><div class='unit-text'>";
+  message += String(useFahrenheit? "&deg;F": "&deg;C") + "</div></div>";
+  // link to the settings page, turned by -90 degrees
+  message += "<a class='fw' href='/settings' style='color:inherit;position:absolute;left:10px;bottom:20px;writing-mode:vertical-rl;transform:rotate(180deg)'>" + String(webText(WT_MAIN_SETTINGS)) + "</a></div>\n";
   message += "<div class='rounded-box'><div class='descr-text'>" + String(webText(WT_MAIN_HUMIDITY)) + "</div><div class='center-text'><b>" + String((int)humidity) + "</b><div class='unit-text'>%</div></div></div></div>\n";
-  message += "<div id='CO2Plot' style='width:100%;max-width:1400px'></div>\n";
+  message += "<div id='CO2Plot' style='width:100%;max-width:1400px;margin-top:15px'></div>\n";
   message += "<div id='TempHumPlot' style='width:100%;max-width:1400px'></div>\n";
 
   message += "<div class='fw'><a target='_blank' rel='noopener noreferrer' href='https://github.com/davidkreidler/OpenCO2_Sensor/releases'>" + String(webText(WT_MAIN_VERSION)) + " ";
@@ -245,7 +247,7 @@ void HandleRootClient() {
   message += " " + fileText.substring(0, sp) + "<br class='mb'> " + fileText.substring(sp + 1);
   // Own button instead of the browser's file control, so its label follows the device language (hidden input + click(), see MDN "Using files from web applications")
   message += " <input type='file' id='fwfile' accept='.bin' style='display:none' onchange='upload(this.files[0], this.files[0].name)'>";
-  message += "<button type='button' onclick=\"document.getElementById('fwfile').click()\">" + String(webText(WT_OTA_CHOOSE)) + "</button></div>\n";
+  message += "<button type='button' onclick=\"document.getElementById('fwfile').click()\">" + String(webText(WT_OTA_CHOOSE)) + "</button> (FIRMWARE_SIGNED.BIN)</div>\n";
   message += "<script>let e = document.getElementById('update'), latest;\n";
   message += "function versionNumber(s) { let m = /^v(\\d+)\\.(\\d+)$/.exec(s.trim()); return m ? m[1] * 1000 + +m[2] : 0; }\n";
   message += "function checkUpdate() { e.innerHTML = '" + String(webText(WT_OTA_CHECKING)) + "';\n";
@@ -297,7 +299,7 @@ void HandleRootClient() {
 
   message = "];\n";
   message += "const data = [{x:times, y:yValues, mode:'lines', fill: 'tonexty', fillcolor: 'rgba(0, 100, 00, 0.3)', line: {color: '#006400'}}];\n";
-  message += "const layout = {yaxis: {range: [Math.min(...data[0].y), Math.max(...data[0].y) * 1.05], title: {text: 'CO2 (ppm)', font: { color: '#006400',size: 20}}}, title: {text: '" + String(webText(WT_MAIN_HISTORY)) + "', font: { color: '#808080', size: 40}}, plot_bgcolor:'black', paper_bgcolor:'black'};\n";
+  message += "const layout = {yaxis: {range: [Math.min(...data[0].y), Math.max(...data[0].y) * 1.05], title: {text: 'CO2 (ppm)', font: { color: '#006400',size: 20}}}, title: {text: '" + String(webText(WT_MAIN_HISTORY)) + "', yref: 'paper', y: 1, yanchor: 'bottom', pad: {b: 32}, font: { color: '#808080', size: 40}}, plot_bgcolor:'black', paper_bgcolor:'black'};\n";
   message += "Plotly.newPlot('CO2Plot', data, layout" + String(webEnglish ? "" : ", {locale: 'de'}") + ");\n";
   server.sendContent(message);
 
@@ -477,7 +479,7 @@ void HandleSettingsGet() {
   String msg = "<!DOCTYPE html>\n<html lang='" + String(webEnglish ? "en" : "de") + "'>\n<head>\n<meta charset='utf-8'>\n<title>OpenCO2 Settings</title>\n";
   msg += "<meta name='viewport' content='width=device-width, initial-scale=1'>\n";
   msg += "<style>body{font-family:Verdana,Geneva,sans-serif;color:grey;background:black;padding:16px;font-size:12px}";
-  msg += "input{font-size:1.2em;width:4em;box-sizing:border-box}td button{width:calc(100% - 8px)}button{font-size:1.2em;margin-left:8px;background:#fff;color:#000;border:1px solid #999;border-radius:6px}td{padding:4px 12px 4px 0}a{color:#1E90FF}.box{display:inline-block}.note{width:0;min-width:100%;padding-right:12px;box-sizing:border-box}.msg{position:absolute}</style>\n";
+  msg += "input{width:4em;box-sizing:border-box}td button{width:calc(100% - 8px)}button{margin-left:8px}input,button{font-size:1.2em;background:#ccc;color:#000;border:1px solid #999;border-radius:6px}td{padding:4px 12px 4px 0}a{color:#1E90FF}.box{display:inline-block}.note{width:0;min-width:100%;padding-right:12px;box-sizing:border-box}.msg{position:absolute}</style>\n";
   msg += "</head>\n<body>\n";
 
   // Section 1: device settings (same functions as the device menu "Display")
