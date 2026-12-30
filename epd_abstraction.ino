@@ -2029,11 +2029,14 @@ bool displayTicTacToe() {
    e-paper is too slow for it. Just for fun, it says nothing about alcohol. */
 #define REACTION_ROUNDS 3
 #define REACTION_MAX_MS 3000  // a round without a press counts as this time
+#define REACTION_MIN_MS 100   // nobody is faster: a lucky guess, the round is repeated
 
-// Same LED for all settings: it has to light up even if the LED is turned off in the menu
+// Colors in percent, dimmed by the brightness from the LED menu like in setLED().
+// The LED has to light up here even if it is turned off in the menu.
 void reactionLED(uint8_t red, uint8_t green, uint8_t blue) {
   digitalWrite(LED_POWER, HWSubRev == 3 ? HIGH : LOW);  // LED ON
-  leds[0] = CRGB (red, green, blue);
+  int scale = 255 * ledbrightness;
+  leds[0] = CRGB (red * scale / 10000, green * scale / 10000, blue * scale / 10000);
   showLED();
 }
 
@@ -2064,19 +2067,34 @@ bool displayReaction() {
     while (digitalRead(BUTTON) == 0) delay(10);  // release from before
     delay(50);
 
-    // red = wait, random time so that it can't be guessed
-    reactionLED(60, 0, 0);
+    // blinking red = wait, random time so that it can't be guessed
+    bool redOn = false;
     unsigned long waitMs = 2000 + esp_random() % 4000;
     unsigned long start = millis();
     bool early = false;
     while (!early && millis() - start < waitMs) {
+      bool on = (millis() - start) / 167 % 2 == 0;  // 3 times per second
+      if (on != redOn) {
+        redOn = on;
+        reactionLED(on ? 60 : 0, 0, 0);
+      }
       early = digitalRead(BUTTON) == 0;
       delay(1);
+    }
+    int reaction = 0;
+    if (!early) {
+      reactionLED(0, 100, 0);  // steady green = press
+      start = millis();
+      while (digitalRead(BUTTON) != 0 && millis() - start < REACTION_MAX_MS) delay(1);
+      reaction = millis() - start;
+      early = reaction < REACTION_MIN_MS;
     }
     if (early) {
       reactionLED(50, 0, 80);  // violet
       Paint_Clear(WHITE);
-      drawTextCentered(88, english ? "Psychic!" : "Hellseher!", 24);
+      drawTextCentered(60, english ? "Psychic!" : "Hellseher!", 24);
+      drawTextCentered(100, english ? "This round has to" : "Diese Runde muss", 16);
+      drawTextCentered(120, english ? "be repeated!" : "wiederholt werden!", 16);
       EPD_1IN54_V2_DisplayPart(BlackImage);
       start = millis();
       while (digitalRead(BUTTON) == 0) {
@@ -2090,10 +2108,7 @@ bool displayReaction() {
       continue;  // same round again
     }
 
-    reactionLED(0, 100, 0);
-    start = millis();
-    while (digitalRead(BUTTON) != 0 && millis() - start < REACTION_MAX_MS) delay(1);
-    last = millis() - start;
+    last = reaction;
     sum += last;
     round++;
   }
@@ -2104,8 +2119,8 @@ bool displayReaction() {
   const char* line2 = "";
   uint8_t red = 0, green = 0, blue = 0;  // LED blinks in a color that fits the result
   if (average < 250) {
-    line1 = english ? "Sober." : "Nüchtern.";
-    line2 = english ? "Or coffee." : "Oder Kaffee.";
+    line1 = english ? "Sober, or rather" : "Nüchtern bzw.";
+    line2 = english ? "cat-like reflexes!" : "Katzenreflexe!";
     green = 100;
   } else if (average < 400) {
     line1 = english ? "A glass of wine?" : "Ein Glas Wein?";
