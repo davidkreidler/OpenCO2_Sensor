@@ -479,7 +479,7 @@ void HandleSettingsGet() {
   String msg = "<!DOCTYPE html>\n<html lang='" + String(webEnglish ? "en" : "de") + "'>\n<head>\n<meta charset='utf-8'>\n<title>OpenCO2 Settings</title>\n";
   msg += "<meta name='viewport' content='width=device-width, initial-scale=1'>\n";
   msg += "<style>body{font-family:Verdana,Geneva,sans-serif;color:grey;background:black;padding:16px;font-size:12px}";
-  msg += "input{width:4em;box-sizing:border-box}td button{width:calc(100% - 8px)}button{margin-left:8px}input,button{font-size:1.2em;background:#ccc;color:#000;border:1px solid #999;border-radius:6px}td{padding:4px 12px 4px 0}a{color:#1E90FF}.box{display:inline-block}.note{width:0;min-width:100%;padding-right:12px;box-sizing:border-box}.msg{position:absolute}</style>\n";
+  msg += "input{width:4em;box-sizing:border-box;text-align:center}td button{width:calc(100% - 8px)}button{margin-left:8px}input,button{font-size:1.2em;background:#ccc;color:#000;border:1px solid #999;border-radius:6px}td{padding:4px 12px 4px 0}a{color:#1E90FF}.box{display:inline-block}.note{width:0;min-width:100%;padding-right:12px;box-sizing:border-box}.msg{position:absolute}</style>\n";
   msg += "</head>\n<body>\n";
 
   // Section 1: device settings (same functions as the device menu "Display")
