@@ -18,6 +18,9 @@
 #define DEEP_SLEEP_TIME 29124             // 30 sec
 #define DEEP_SLEEP_TIME_NO_DISPLAY_UPDATE DEEP_SLEEP_TIME + 965 // offset for no display update
 static unsigned long lastMeasurementTimeMs = 0;
+#define TEMP_SETTLE_TIME (3 * 60 * 1000)  // 3 min, temperature and humidity are not reported this long after the SCD4x (re)started
+static unsigned long scd4xStartTimeMs = 0;
+static bool tempSettled = false;
 
 /* Includes display */
 #include "DEV_Config.h"
@@ -148,6 +151,20 @@ void handleFavicon() {
   server.send_P(200, "image/png", (const char*)tblFavicon, sizeof(tblFavicon));
 }
 
+/* USB power: after every start of the periodic measurement the SCD4x applies the temperature
+   offset (6.7 degC with WiFi) again step by step. If the device is already warm,
+   temperature and humidity are wrong for the first minutes. */
+void startMeasurement() {
+  scd4x.startPeriodicMeasurement();
+  scd4xStartTimeMs = millis();
+  tempSettled = false;
+}
+
+bool temperatureSettled() {
+  if (millis() - scd4xStartTimeMs >= TEMP_SETTLE_TIME) tempSettled = true;  // stays true when millis() overflows
+  return tempSettled;
+}
+
 String GenerateMetrics() {
   String message = "";
   String idString = "{id=\"" + String("Open CO2 Sensor") + "\",mac=\"" + WiFi.macAddress().c_str() + "\"}";
@@ -161,6 +178,8 @@ String GenerateMetrics() {
   message += idString;
   message += String(co2);
   message += "\n";
+
+  if (!temperatureSettled()) return message;  // no value is better than a wrong one
 
   message += "# HELP atmp Temperature, in degrees Celsius\n";
   message += "# TYPE atmp gauge\n";
@@ -413,7 +432,7 @@ void loadCredentials() {
 float getBaseTempOffset() {
   // Built-in offsets from upstream v6.3 (compensate self-heating of the device)
   if (!BatteryMode) {
-    if (useWiFi) return 12.2;
+    if (useWiFi) return 6.7;  // with WiFi power saving, 12.2 without
     return 4.4;
   } else {
     return 0.0; // was with periodic measurment 0.8
@@ -657,7 +676,7 @@ void initOnce() {
   scd4x.setSensorAltitude(altitude);
   scd4x.setAutomaticSelfCalibrationEnabled(1); // Or use setAutomaticSelfCalibrationTarget if needed
   scd4x.setTemperatureOffset(getTempOffset());
-  if (!BatteryMode) scd4x.startPeriodicMeasurement();
+  if (!BatteryMode) startMeasurement();
 
   displayInit();
   delay(3000);  // Wait for co2 measurement
@@ -996,7 +1015,7 @@ uint8_t getHumMeasurement(uint16_t index) {
 void handleWiFiChange() {
   scd4x.stopPeriodicMeasurement();
   scd4x.setTemperatureOffset(getTempOffset());
-  scd4x.startPeriodicMeasurement();
+  startMeasurement();
   if (useWiFi) {
     startWiFi();
   } else {
@@ -1083,6 +1102,7 @@ void startWiFi() {
 #endif /* MQTT */
 
   WiFi.setHostname("OpenCO2");  // hostname when connected to home network
+  WiFi.setSleep(true);  // less self-heating, the core turns power saving off on the ESP32-S2. Changes getTempOffset()
   wifiManager.setConfigPortalBlocking(false);
   wifiManager.setClass("invert"); // dark theme
   wifiManager.setWiFiAutoReconnect(true);
@@ -1175,7 +1195,7 @@ void setup() {
     scd4x.wakeUp();
     scd4x.setSensorAltitude(altitude);
     scd4x.setTemperatureOffset(getTempOffset());
-    scd4x.startPeriodicMeasurement();
+    startMeasurement();
     /* Wait for co2 measurement */
     delay(5000);
   }
@@ -1288,12 +1308,14 @@ void loop() {
     mqttClient.beginMessage("co2_ppm");
     mqttClient.print(co2);
     mqttClient.endMessage();
-    mqttClient.beginMessage("temperature");
-    mqttClient.print(temperature);
-    mqttClient.endMessage();
-    mqttClient.beginMessage("humidity");
-    mqttClient.print(humidity);
-    mqttClient.endMessage();
+    if (temperatureSettled()) {
+      mqttClient.beginMessage("temperature");
+      mqttClient.print(temperature);
+      mqttClient.endMessage();
+      mqttClient.beginMessage("humidity");
+      mqttClient.print(humidity);
+      mqttClient.endMessage();
+    }
   }
 #endif /* MQTT */
 
