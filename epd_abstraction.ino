@@ -230,7 +230,7 @@ void setAltitude(uint16_t meters) {
   // Sensor accepts configuration only while idle
   scd4x.stopPeriodicMeasurement();
   scd4x.setSensorAltitude(altitude);
-  scd4x.startPeriodicMeasurement();
+  startMeasurement();
 }
 
 void toggleFont() {

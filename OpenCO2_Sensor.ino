@@ -614,7 +614,7 @@ void HandleSettingsPost() {
   // stopPeriodicMeasurement() of the library (v1.1.0) already waits the required 500 ms.
   scd4x.stopPeriodicMeasurement();
   scd4x.setTemperatureOffset(getTempOffset());
-  scd4x.startPeriodicMeasurement();
+  startMeasurement();
   server.sendHeader("Location", "/settings?saved=corr");
   server.send(303);
 }
