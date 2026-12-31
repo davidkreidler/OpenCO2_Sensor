@@ -343,10 +343,12 @@ void FUNMenu() {
             while (displayTicTacToe()) {}
             refreshes = 1;
             break;
-          case REACTION:
-            while (displayReaction()) {}  // play again until a long press
+          case REACTION: {
+            bool intro = true;  // only once, not when playing again
+            while (displayReaction(intro)) intro = false;  // play again until a long press
             refreshes = 1;
             break;
+          }
           case EXIT_FUN:
             return;
         }
@@ -1988,7 +1990,7 @@ bool displayTicTacToe() {
   }
 }
 
-/* Reaction test ("Tipsy Test"): press the button as soon as the LED turns green.
+/* Reaction test ("Tipsy Test"): press the button as soon as the LED turns red.
    Three rounds, the average counts. The LED gives the start signal, because the
    e-paper is too slow for it. Just for fun, it says nothing about alcohol. */
 #define REACTION_ROUNDS 3
@@ -2004,7 +2006,34 @@ void reactionLED(uint8_t red, uint8_t green, uint8_t blue) {
   showLED();
 }
 
-bool displayReaction() {
+// Intro of the reaction test. Returns false if the player leaves (long press or 60 s without a press)
+bool displayReactionIntro() {
+  reactionLED(0, 0, 0);
+  Paint_Clear(WHITE);
+  drawTextCentered(24,  english ? "Attention"        : "Aufmerksamkeits-", 16);
+  drawTextCentered(44,  english ? "check:"           : "kontrolle:",       16);
+  drawTextCentered(86,  english ? "Press the button" : "Taste drücken,",   16);
+  drawTextCentered(106, english ? "as soon as the"   : "sobald die LED",   16);
+  drawTextCentered(126, english ? "LED turns red!"   : "rot wird!",        16);
+  drawTextCentered(180, english ? "Press: start  Hold: menu" : "Kurz: Start  Lang: Menü", 12);
+  EPD_1IN54_V2_DisplayPart(BlackImage);
+
+  while (digitalRead(BUTTON) == 0) delay(10);  // release from the menu
+  delay(50);
+  unsigned long start = millis();
+  while (digitalRead(BUTTON) != 0) {
+    if (millis() - start > 60000) return false;  // nobody playing
+    delay(10);
+  }
+  start = millis();
+  while (digitalRead(BUTTON) == 0) {
+    if (millis() - start > 1000) return false;  // long press: back to the menu
+    delay(10);
+  }
+  return true;
+}
+
+bool displayReaction(bool intro) {
   Paint_Clear(WHITE);
   if (comingFromDeepSleep && HWSubRev > 1) {
     EPD_1IN54_V2_Init_Partial_After_Powerdown();
@@ -2012,6 +2041,8 @@ bool displayReaction() {
   } else {
     EPD_1IN54_V2_Init_Partial();
   }
+
+  if (intro && !displayReactionIntro()) return false;
 
   char text[32];
   unsigned long sum = 0;
@@ -2021,7 +2052,7 @@ bool displayReaction() {
     Paint_Clear(WHITE);
     snprintf(text, sizeof(text), english ? "Round %d/%d" : "Runde %d/%d", round, REACTION_ROUNDS);
     drawTextCentered(20, text, 24);
-    drawTextCentered(80, english ? "LED turns green:" : "LED wird grün:", 16);
+    drawTextCentered(80, english ? "LED turns red:" : "LED wird rot:", 16);
     drawTextCentered(100, english ? "press!" : "drücken!", 16);
     if (last) {
       snprintf(text, sizeof(text), "%d ms", last);
@@ -2031,23 +2062,23 @@ bool displayReaction() {
     while (digitalRead(BUTTON) == 0) delay(10);  // release from before
     delay(50);
 
-    // blinking red = wait, random time so that it can't be guessed
-    bool redOn = false;
+    // blinking blue = wait, random time so that it can't be guessed
+    bool blueOn = false;
     unsigned long waitMs = 2000 + esp_random() % 4000;
     unsigned long start = millis();
     bool early = false;
     while (!early && millis() - start < waitMs) {
       bool on = (millis() - start) / 167 % 2 == 0;  // 3 times per second
-      if (on != redOn) {
-        redOn = on;
-        reactionLED(on ? 60 : 0, 0, 0);
+      if (on != blueOn) {
+        blueOn = on;
+        reactionLED(0, 0, on ? 100 : 0);
       }
       early = digitalRead(BUTTON) == 0;
       delay(1);
     }
     int reaction = 0;
     if (!early) {
-      reactionLED(0, 100, 0);  // steady green = press
+      reactionLED(100, 0, 0);  // steady red = press
       start = millis();
       while (digitalRead(BUTTON) != 0 && millis() - start < REACTION_MAX_MS) delay(1);
       reaction = millis() - start;

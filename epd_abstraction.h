@@ -107,7 +107,7 @@ const char* GermanFUNmenuItems[NUM_FUN_OPTIONS] = {
   "Dino",
   "Vogel",
   "TicTacToe",
-  "Promille",
+  "Pegelcheck",
   "Beenden"
 };
 
