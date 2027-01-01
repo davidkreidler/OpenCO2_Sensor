@@ -2,3 +2,4 @@
 -fno-unwind-tables
 -fno-asynchronous-unwind-tables
 -DUPDATE_SIGN
+-DWM_NODEBUG
