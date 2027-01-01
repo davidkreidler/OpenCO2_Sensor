@@ -109,6 +109,7 @@ atmp{id="Open CO2 Sensor",mac="7C:DF:A1:96:B9:72"}25.37
 # TYPE rhum gauge
 rhum{id="Open CO2 Sensor",mac="7C:DF:A1:96:B9:72"}55.15
 ```
+Temperature (`atmp`) and humidity (`rhum`) are left out for the first 3 minutes after a restart, after reconnecting USB power and after turning on Wi-Fi, because the values still have to settle. Home Assistant may show them as `unknown` during this time.
 
 # AirGradient / Grafana
 
